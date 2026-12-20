@@ -1175,6 +1175,57 @@ function goToPrevCell(): Command {
   return goToAdjacentAuthoredCell(-1);
 }
 
+/** The row a row-below insertion opens: its table and its row index. */
+export type AddedRowTarget = { tablePos: number; rowIndex: number };
+
+/**
+ * Where `addRowBelow` puts its row, read before the insertion: under the last
+ * row the selection covers (a merged cell covers every row it spans).
+ */
+export const addedRowTarget = (
+  state: EditorState,
+): AddedRowTarget | undefined => {
+  const { isInTable, tablePos } = getTableContext(state);
+  if (!isInTable || tablePos === undefined) return undefined;
+  return { tablePos, rowIndex: selectedRect(state).bottom };
+};
+
+/**
+ * Puts the caret in the first authored cell of a row. Tab in the last cell
+ * lands here after the row is added, wherever the insertion left the caret:
+ * the canonical commit may already have moved it into the new row, so a
+ * relative "next cell" move would skip a cell.
+ */
+export const goToRowStart =
+  ({ tablePos, rowIndex }: AddedRowTarget): Command =>
+  (state, dispatch) => {
+    const table = state.doc.nodeAt(tablePos);
+    if (table?.type.name !== "table" || rowIndex >= table.childCount)
+      return false;
+    let rowPos = tablePos + 1;
+    for (let index = 0; index < rowIndex; index += 1)
+      rowPos += table.child(index).nodeSize;
+    const row = table.child(rowIndex);
+    let cellPos = rowPos + 1;
+    let target: number | undefined;
+    for (let index = 0; index < row.childCount; index += 1) {
+      const cell = row.child(index);
+      if (expectTableCellAttrs(cell)._omittedGridSlot == null) {
+        target = cellPos;
+        break;
+      }
+      cellPos += cell.nodeSize;
+    }
+    if (target === undefined) return false;
+    if (dispatch) {
+      const tr = state.tr.setSelection(
+        Selection.near(state.doc.resolve(target + 2), 1),
+      );
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  };
+
 // ============================================================================
 // NODE EXTENSIONS (4 separate ones for schema contribution)
 // ============================================================================

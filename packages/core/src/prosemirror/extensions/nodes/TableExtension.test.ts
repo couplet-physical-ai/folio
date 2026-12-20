@@ -6,11 +6,16 @@ import {
   type Node as PMNode,
 } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
-import type { Transaction } from "prosemirror-state";
+import type { Command, Transaction } from "prosemirror-state";
 import { CellSelection } from "prosemirror-tables";
 
 import { schema, singletonManager } from "../../schema";
-import { goToNextCell, goToPrevCell } from "./TableExtension";
+import {
+  addedRowTarget,
+  goToNextCell,
+  goToPrevCell,
+  goToRowStart,
+} from "./TableExtension";
 
 const parseWithWindow = (window: Window, host: globalThis.Element): PMNode => {
   const originalHTMLElement = globalThis.HTMLElement;
@@ -927,5 +932,56 @@ describe("applyTableStyle records the look it paints", () => {
       noHBand: false,
       noVBand: true,
     });
+  });
+});
+
+describe("Tab in the last cell", () => {
+  /** The caret's [row, cell] inside its table. */
+  const caretCell = (state: EditorState): [number, number] => {
+    const { $from } = state.selection;
+    for (let depth = $from.depth; depth > 0; depth -= 1) {
+      if ($from.node(depth).type.name === "tableRow")
+        return [$from.index(depth - 1), $from.index(depth)];
+    }
+    throw new Error("Expected the caret in a table row");
+  };
+  const lastCellState = () => {
+    const cell = (text: string) =>
+      schema.node("tableCell", null, [schema.node("paragraph", null, [schema.text(text)])]);
+    const doc = schema.node("doc", null, [
+      schema.node("table", null, [schema.node("tableRow", null, [cell("A"), cell("B")])]),
+      schema.node("paragraph", null, [schema.text("after")]),
+    ]);
+    let at = -1;
+    doc.descendants((node, pos) => {
+      if (node.text === "B") at = pos + 1;
+    });
+    return EditorState.create({
+      doc,
+      selection: TextSelection.create(doc, at),
+    });
+  };
+  const apply = (state: EditorState, command: Command): EditorState => {
+    let next = state;
+    expect(command(state, (tr) => (next = state.apply(tr)))).toBe(true);
+    return next;
+  };
+
+  test.each([
+    ["the insertion leaves the caret in the old cell", false],
+    ["the commit already moved the caret into the new row", true],
+  ])("lands in the new row's first cell when %s", (_label, moved) => {
+    const before = lastCellState();
+    expect(caretCell(before)).toEqual([0, 1]);
+    const target = addedRowTarget(before);
+    if (target === undefined) throw new Error("Expected a table target");
+    let added = runTableCommand(before, "addRowBelow");
+    expect(added.doc.firstChild?.childCount).toBe(2);
+    if (moved) added = apply(added, goToRowStart(target));
+    const after = apply(added, goToRowStart(target));
+    expect(caretCell(after)).toEqual([1, 0]);
+    expect(after.selection.empty).toBe(true);
+    // A relative move from a caret already in the new row skips a cell.
+    if (moved) expect(caretCell(apply(added, goToNextCell()))).toEqual([1, 1]);
   });
 });
