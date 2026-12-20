@@ -261,7 +261,9 @@ describe("table rules thinner than a device pixel on a screen", () => {
     for (const grid of [false, true]) {
       const painted = paint(1, grid, heights);
       const [table] = painted;
-      expect(table?.style["overflow"]).toBe("hidden");
+      // Clipped without being a scroll container: a scrolled table moved its
+      // rules and lost the first row's top one.
+      expect(table?.style["overflow"]).toBe("clip");
       expect(table?.style["height"]).toBe(`${total}px`);
       const rows = painted.filter(
         (element) => element.className === "layout-table-row",

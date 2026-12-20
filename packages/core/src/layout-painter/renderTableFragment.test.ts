@@ -310,7 +310,7 @@ describe("renderTableFragment clipped header continuations", () => {
       (child) =>
         child.style["top"] === "20px" &&
         child.style["height"] === "60px" &&
-        child.style["overflow"] === "hidden",
+        child.style["overflow"] === "clip",
     );
 
     expect(headerRow?.style["top"]).toBe("0px");
