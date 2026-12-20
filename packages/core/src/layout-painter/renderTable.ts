@@ -836,6 +836,20 @@ function authoredEdgeGradient({
 }
 
 /**
+ * How wide a band shows on a screen: at least one device pixel. WebKit snaps
+ * a box and each background tile to whole device pixels, and a band thinner
+ * than one comes out empty at some fractional offsets, so at 1x most table
+ * rules vanished there. Content placement keeps the edge's own width; an
+ * element outside a window (no device pixel ratio) keeps it too.
+ */
+function screenBandWidth(el: HTMLElement, widthPx: number): number {
+  const ratio = el.ownerDocument?.defaultView?.devicePixelRatio;
+  return ratio !== undefined && ratio > 0
+    ? Math.max(widthPx, 1 / ratio)
+    : widthPx;
+}
+
+/**
  * Paints a cell edge and returns the CSS border it set, which moves an
  * absolutely positioned child's origin (the padding box). A background band
  * widens the padding inside it instead, so it returns `0`.
@@ -871,9 +885,10 @@ function applyBorder(
     el.style.backgroundPosition,
     side,
   );
+  const bandPx = screenBandWidth(el, widthPx);
   el.style.backgroundSize = prependBackgroundLayer(
     el.style.backgroundSize,
-    horizontal ? `100% ${widthPx}px` : `${widthPx}px 100%`,
+    horizontal ? `100% ${bandPx}px` : `${bandPx}px 100%`,
   );
   return 0;
 }
@@ -1579,12 +1594,13 @@ function renderTableRow({
         return;
       }
       const ruleEl = doc.createElement("div");
+      const shownWidth = screenBandWidth(ruleEl, strokeWidth);
       ruleEl.className = CELL_CENTERED_SIDE_RULE_CLASS;
       ruleEl.dataset["side"] = side;
       ruleEl.style.position = "absolute";
-      ruleEl.style.left = `${edgeX - strokeWidth / 2}px`;
+      ruleEl.style.left = `${edgeX - shownWidth / 2}px`;
       ruleEl.style.top = `${spacing.top}px`;
-      ruleEl.style.width = `${strokeWidth}px`;
+      ruleEl.style.width = `${shownWidth}px`;
       ruleEl.style.height = `${boxHeight}px`;
       ruleEl.style.boxSizing = "border-box";
       ruleEl.style.pointerEvents = "none";
