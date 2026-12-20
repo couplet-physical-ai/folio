@@ -12,6 +12,7 @@ import { parseDocx } from "../docx/parser";
 import { readModel } from "../types/documentModel";
 import type { RemoteSelection } from "../types/remote-selection";
 import {
+  caretOf,
   documentText,
   homeState,
   paragraphs,
@@ -154,8 +155,36 @@ const openRoom = async () => {
     editor.room.selectionChanged();
   };
 
-  return { open, type, seeded: () => seeded };
+  /** Publish the editor's `prepared` commit, as its view would. */
+  const commit = (
+    editor: Editor,
+    prepared: ReturnType<CanonicalSession["prepareUndo"]>,
+  ) => {
+    editor.state = publishCanonicalProjection({
+      state: editor.state,
+      commit: prepared.unwrap(),
+      session: editor.session,
+    }).unwrap().state;
+    editor.room.selectionChanged();
+  };
+
+  return { open, type, commit, seeded: () => seeded };
 };
+
+const BULLETS = {
+  numId: 1,
+  abstractNumId: 0,
+  levels: [
+    {
+      ilvl: 0,
+      start: 1,
+      numFmt: "bullet",
+      lvlText: "\u2022",
+      suffix: "tab",
+      pPr: { indentLeft: 720, indentFirstLine: 360, hangingIndent: true },
+    },
+  ],
+} as const;
 
 test("an editor takes local edits once the room granted its lease, and shows its peers' edits", async () => {
   const room = await openRoom();
@@ -234,4 +263,96 @@ test("a peer's colour reaches a style only as a plain hex colour", () => {
   expect(remoteSelectionColor("#a1B2c3")).toBe("#a1B2c3");
   for (const color of ["red", "#abc", "url(x)", "#1234567", 7, undefined])
     expect(remoteSelectionColor(color)).toBe("var(--doc-image-selection)");
+});
+
+test("a list an editor starts, undoes and redoes reaches the room and its peers", async () => {
+  const room = await openRoom();
+  const first = await room.open(0, "#123456");
+  const second = await room.open(1, "#654321");
+  for (let round = 0; round < 10; round += 1) await settle();
+  const home =
+    paragraphs(readModel(first.session.document)).at(0)?.paraId ??
+    panic("The seed has a first paragraph.");
+  const numbered = (editor: Editor) =>
+    paragraphs(readModel(editor.session.document)).find(
+      ({ paraId }) => paraId === home,
+    )?.formatting?.numPr;
+
+  // The session's list normalization lays out the paragraph's indentation:
+  // its undo expects what normalization left, in every copy of the room.
+  room.commit(
+    first,
+    first.session.prepareOps(
+      first.state,
+      [
+      {
+        type: "createNumberingInstance",
+        num: { numId: BULLETS.numId, abstractNumId: BULLETS.abstractNumId },
+        abstractNum: {
+          abstractNumId: BULLETS.abstractNumId,
+          multiLevelType: "multilevel",
+          levels: [...BULLETS.levels],
+        },
+      },
+      {
+        type: "setParagraphProps",
+        story: "main",
+        blockId: home,
+        patch: { numPr: { kind: "reference", numId: BULLETS.numId, ilvl: 0 } },
+      },
+      ],
+      caretOf(first),
+    ),
+  );
+  for (let round = 0; round < 10; round += 1) await settle();
+  expect(numbered(second)).toEqual({ kind: "reference", numId: 1, ilvl: 0 });
+
+  room.commit(first, first.session.prepareUndo(first.state));
+  for (let round = 0; round < 10; round += 1) await settle();
+  expect(numbered(first)).toBeUndefined();
+  expect(numbered(second)).toBeUndefined();
+
+  room.commit(first, first.session.prepareRedo(first.state));
+  for (let round = 0; round < 10; round += 1) await settle();
+  expect(numbered(second)).toEqual({ kind: "reference", numId: 1, ilvl: 0 });
+  for (const editor of [first, second])
+    expect(
+      editor.events.filter(
+        ({ type }) => type === "stopped" || type === "localEditRefused",
+      ),
+    ).toEqual([]);
+  expect(toWireJson(readModel(second.session.document).package)).toEqual(
+    toWireJson(readModel(first.session.document).package),
+  );
+});
+
+test("an edit whose operations hold the model's private handles reaches the room as JSON", async () => {
+  const room = await openRoom();
+  const first = await room.open(0, "#123456");
+  const second = await room.open(1, "#654321");
+  for (let round = 0; round < 10; round += 1) await settle();
+  const home =
+    paragraphs(readModel(first.session.document)).at(0)?.paraId ??
+    panic("The seed has a first paragraph.");
+  // Undo and copies carry the session's model objects, which hold handles
+  // keyed by private symbols: a batch is plain JSON.
+  const patch = Object.assign(
+    { alignment: "center" as const },
+    { [Symbol("handle")]: Object.freeze({}) },
+  );
+  room.commit(
+    first,
+    first.session.prepareOps(
+      first.state,
+      [{ type: "setParagraphProps", story: "main", blockId: home, patch }],
+      caretOf(first),
+    ),
+  );
+  for (let round = 0; round < 10; round += 1) await settle();
+  expect(
+    paragraphs(readModel(second.session.document)).find(
+      ({ paraId }) => paraId === home,
+    )?.formatting?.alignment,
+  ).toBe("center");
+  expect(first.events.filter(({ type }) => type === "stopped")).toEqual([]);
 });

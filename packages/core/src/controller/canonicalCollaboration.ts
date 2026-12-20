@@ -33,6 +33,7 @@ import type {
   CanonicalRoomSubmission,
   CanonicalRoomTransport,
 } from "./canonicalRoomTransport";
+import { toWireJson } from "./canonicalRoomWire";
 
 const CanonicalCollaborationErrorBase: TaggedErrorClass<"CanonicalCollaborationError"> =
   TaggedError("CanonicalCollaborationError");
@@ -410,7 +411,12 @@ export const connectCanonicalRoom = async (
       opId: committed.opId,
       actor,
       baseRev: client.headRev,
-      ops: committed.ops,
+      // As JSON carries them: the session's model objects hold private
+      // handles a batch must not.
+      ops: toWireJson([
+        ...committed.ops,
+        ...committed.normalization,
+      ]) as DocumentOp[],
     });
     if (enqueued.isErr()) {
       diverge(enqueued.error.message, enqueued.error);

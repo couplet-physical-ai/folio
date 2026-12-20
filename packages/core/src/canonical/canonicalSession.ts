@@ -500,6 +500,11 @@ export type CanonicalHistoryDrop = { undo: number; redo: number };
 export type CanonicalCommittedBatch = {
   opId: string;
   ops: readonly DocumentOp[];
+  /**
+   * What the session's list normalization changed after `ops`, as ops on the
+   * document `ops` left: a room carries them with `ops`.
+   */
+  normalization: readonly DocumentOp[];
   inverse: readonly DocumentOp[];
   version: number;
   origin: CanonicalOrigin;
@@ -4613,6 +4618,18 @@ class CanonicalSession {
       this.caches.lists,
     );
     applied.value.document = normalized.document;
+    // A room's sequencer and its clients apply the ops alone, without this
+    // normalization: the ops that make it travel with the batch, so every
+    // copy of the document stays the one this session holds.
+    let normalization: readonly DocumentOp[] = [];
+    if (normalized.inverse.length > 0) {
+      const unnormalized = this.requireMutationOps().applyDocumentOps(
+        normalized.document,
+        normalized.inverse,
+      );
+      if (unnormalized.isErr()) return refuseOp(unnormalized.error);
+      normalization = unnormalized.value.inverse;
+    }
     // Undo meets the normalized document: a restore of whole parts (notes
     // an edit removed with their references) expects what it meets there.
     applied.value.inverse = this.requireMutationOps().inverseMeetingDocument(
@@ -4901,6 +4918,7 @@ class CanonicalSession {
         const committed: CanonicalCommittedBatch = {
           opId: opId ?? this.newOpId(),
           ops,
+          normalization,
           inverse: applied.value.inverse,
           version: this.currentVersion,
           origin,
