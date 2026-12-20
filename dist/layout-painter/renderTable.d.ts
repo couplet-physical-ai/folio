@@ -63,6 +63,19 @@ export type RenderTableFragmentOptions = {
  */
 export declare function renderNestedTable(block: TableBlock, measure: NestedTablePlacedMeasure, context: RenderContext, doc: Document, frameWidth?: number, visibleBand?: VisibleBand): HTMLElement;
 /**
+ * The custom property an adapter sets on the scaled page viewport to one
+ * device pixel in page units: `1px / (devicePixelRatio × zoom)`. The page is
+ * shrunk with `transform: scale(zoom)`, so at fit-width on a phone (zoom
+ * about 0.45) a band of `1 / devicePixelRatio` page pixels is under half a
+ * device pixel and vanishes; the property keeps it at one at any zoom.
+ */
+export declare const TABLE_DEVICE_PIXEL_PROPERTY = "--folio-device-px";
+/**
+ * The style an adapter puts on the element it scales by `zoom`, so the table
+ * rules inside stay one device pixel wide on screen.
+ */
+export declare const tableDevicePixelStyle: (zoom: number, devicePixelRatio: number) => Record<typeof TABLE_DEVICE_PIXEL_PROPERTY, string>;
+/**
  * Render a table fragment to DOM
  *
  * @param fragment - The table fragment to render

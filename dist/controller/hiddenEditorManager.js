@@ -73,7 +73,12 @@ import {
   toggleMarkForAllScripts,
   toggleUnderlineMark
 } from "../prosemirror/extensions/marks/markUtils.js";
-import { goToNextCell, goToPrevCell } from "../prosemirror/extensions/nodes/TableExtension.js";
+import {
+  addedRowTarget,
+  goToNextCell,
+  goToPrevCell,
+  goToRowStart
+} from "../prosemirror/extensions/nodes/TableExtension.js";
 import { REVISION_MARK_NAMES } from "../prosemirror/keptRangeBoundaries.js";
 import {
   adoptNativeSelection,
@@ -931,15 +936,16 @@ var createHiddenEditorManager = (hostDeps) => {
         const move = type === "nextCell" ? goToNextCell() : goToPrevCell();
         if (move(bodyView.state, dispatch) || type === "previousCell")
           return;
+        const target = addedRowTarget(bodyView.state);
         const addRow = deps.getExtensionManager()?.getCommand("addRowBelow")?.();
-        if (addRow === undefined) {
+        if (addRow === undefined || target === undefined) {
           refuse("Adding a table row is unavailable.", {
             condition: CANONICAL_CONDITION.invalidRequest
           });
           return;
         }
         if (executeCanonicalCommand(addRow) === true)
-          goToNextCell()(bodyView.state, dispatch);
+          goToRowStart(target)(bodyView.state, dispatch);
         return;
       }
       const session = editorSession.session;
@@ -1791,9 +1797,10 @@ var createHiddenEditorManager = (hostDeps) => {
             return true;
           if (type === "previousCell")
             return false;
+          const target = addedRowTarget(storyView.state);
           const addRow = deps.getExtensionManager()?.getCommand("addRowBelow")?.();
-          const rowIntents = addRow === undefined ? undefined : getCanonicalCommandIntents(addRow, storyView.state);
-          if (rowIntents === undefined) {
+          const rowIntents = addRow === undefined || target === undefined ? undefined : getCanonicalCommandIntents(addRow, storyView.state);
+          if (rowIntents === undefined || target === undefined) {
             refuse("Adding a table row is unavailable.", {
               condition: CANONICAL_CONDITION.invalidRequest
             });
@@ -1807,7 +1814,7 @@ var createHiddenEditorManager = (hostDeps) => {
           }
           if (!publishStoryCommit(storyView, added.value))
             return false;
-          goToNextCell()(storyView.state, dispatch);
+          goToRowStart(target)(storyView.state, dispatch);
           return true;
         }
         let prepared;

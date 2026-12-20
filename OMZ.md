@@ -16,10 +16,16 @@ plus the commits on that branch; this package carries the three in `packages/cor
   pixel; content placement and the display list keep the rule's own width.
 - Tab moves between table cells. The canonical input boundary took Tab before the keymap's cell navigation and
   typed a tab; Tab and Shift+Tab in a cell now move to the next and previous cell, and Tab in the last cell adds a
-  row and moves into it (source commit f9e0f1073).
+  row and moves into it (source commit f9e0f1073). The caret lands in the new row's first cell: the insertion already
+  moved it into the new row, and a further next-cell move skipped to the second (source commit 9f3f6b24e).
+- Table rules show at any zoom and on the table's right edge. The device-pixel floor is a custom property
+  (`--folio-device-px`, set by the adapter on the viewport it scales to `1px / (devicePixelRatio × zoom)`), so the
+  rules survive fit-width on a phone; a side rule on the grid's outer edge stays inside the table, whose clip removed
+  the last column's right rule (source commit 193cd13de).
 
 Built with `bun run build` (Bun 1.5.0) in `packages/core`. Every file is byte-identical to the 0.97.0 release except
 `dist/canonical/canonicalSession.{js,d.ts}`, `dist/controller/canonicalCollaboration.js`,
 `dist/layout-painter/renderTable.js`, `dist/controller/canonicalInput.{js,d.ts}`,
-`dist/controller/canonicalStructure.d.ts`, `dist/controller/hiddenEditorManager.js`, the six changed sources under
-`src/`, and `package.json` (version `0.97.0-omz.3`, no scripts or dev dependencies). Licence: Apache-2.0, unchanged (LICENSE, NOTICE.md).
+`dist/controller/canonicalStructure.d.ts`, `dist/controller/hiddenEditorManager.js`,
+`dist/layout-painter/{index,renderTable}.{js,d.ts}`, `dist/prosemirror/extensions/nodes/TableExtension.{js,d.ts}`, the
+eight changed sources under `src/`, and `package.json` (version `0.97.0-omz.4`, no scripts or dev dependencies). Licence: Apache-2.0, unchanged (LICENSE, NOTICE.md).

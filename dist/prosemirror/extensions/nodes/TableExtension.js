@@ -810,6 +810,38 @@ function goToNextCell() {
 function goToPrevCell() {
   return goToAdjacentAuthoredCell(-1);
 }
+var addedRowTarget = (state) => {
+  const { isInTable, tablePos } = getTableContext(state);
+  if (!isInTable || tablePos === undefined)
+    return;
+  return { tablePos, rowIndex: selectedRect(state).bottom };
+};
+var goToRowStart = ({ tablePos, rowIndex }) => (state, dispatch) => {
+  const table = state.doc.nodeAt(tablePos);
+  if (table?.type.name !== "table" || rowIndex >= table.childCount)
+    return false;
+  let rowPos = tablePos + 1;
+  for (let index = 0;index < rowIndex; index += 1)
+    rowPos += table.child(index).nodeSize;
+  const row = table.child(rowIndex);
+  let cellPos = rowPos + 1;
+  let target;
+  for (let index = 0;index < row.childCount; index += 1) {
+    const cell = row.child(index);
+    if (expectTableCellAttrs(cell)._omittedGridSlot == null) {
+      target = cellPos;
+      break;
+    }
+    cellPos += cell.nodeSize;
+  }
+  if (target === undefined)
+    return false;
+  if (dispatch) {
+    const tr = state.tr.setSelection(Selection.near(state.doc.resolve(target + 2), 1));
+    dispatch(tr.scrollIntoView());
+  }
+  return true;
+};
 var TableNodeExtension = createNodeExtension({
   name: "table",
   schemaNodeName: "table",
@@ -2171,9 +2203,11 @@ export {
   TableNodeExtension,
   TablePluginExtension,
   TableRowExtension,
+  addedRowTarget,
   createTableExtensions,
   getTableContext,
   goToNextCell,
   goToPrevCell,
+  goToRowStart,
   isInTableCell as isInTable
 };

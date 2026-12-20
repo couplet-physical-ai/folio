@@ -519,9 +519,16 @@ function authoredEdgeGradient({
   }
   return `linear-gradient(to ${horizontal ? "bottom" : "right"}, ${stops.join(", ")})`;
 }
+var TABLE_DEVICE_PIXEL_PROPERTY = "--folio-device-px";
+var tableDevicePixelStyle = (zoom, devicePixelRatio) => {
+  const scale = zoom * devicePixelRatio;
+  return { [TABLE_DEVICE_PIXEL_PROPERTY]: `${scale > 0 ? 1 / scale : 1}px` };
+};
 function screenBandWidth(el, widthPx) {
   const ratio = el.ownerDocument?.defaultView?.devicePixelRatio;
-  return ratio !== undefined && ratio > 0 ? Math.max(widthPx, 1 / ratio) : widthPx;
+  if (ratio === undefined || ratio <= 0)
+    return `${widthPx}px`;
+  return `max(${widthPx}px, var(${TABLE_DEVICE_PIXEL_PROPERTY}, ${1 / ratio}px))`;
 }
 function applyBorder(el, { side, border, paddingPx = 0 }) {
   const props = BORDER_BOX_SIDES[side];
@@ -543,8 +550,8 @@ function applyBorder(el, { side, border, paddingPx = 0 }) {
   el.style.backgroundRepeat = "no-repeat";
   el.style.backgroundImage = prependBackgroundLayer(el.style.backgroundImage, gradient);
   el.style.backgroundPosition = prependBackgroundLayer(el.style.backgroundPosition, side);
-  const bandPx = screenBandWidth(el, widthPx);
-  el.style.backgroundSize = prependBackgroundLayer(el.style.backgroundSize, horizontal ? `100% ${bandPx}px` : `${bandPx}px 100%`);
+  const band = screenBandWidth(el, widthPx);
+  el.style.backgroundSize = prependBackgroundLayer(el.style.backgroundSize, horizontal ? `100% ${band}` : `${band} 100%`);
   return 0;
 }
 function renderCellDiagonalBorder({
@@ -836,6 +843,7 @@ function renderTableRow({
   bottomBorderOffset = 0
 }) {
   const bordersSeparated = (cellSpacing ?? 0) > 0;
+  const rowWidth = columnWidths.reduce((sum, width) => sum + width, 0);
   const rowEl = doc.createElement("div");
   rowEl.className = TABLE_CLASS_NAMES.row;
   rowEl.style.position = "absolute";
@@ -998,13 +1006,13 @@ function renderTableRow({
         return;
       }
       const ruleEl = doc.createElement("div");
-      const shownWidth = screenBandWidth(ruleEl, strokeWidth);
+      const shown = screenBandWidth(ruleEl, strokeWidth);
       ruleEl.className = CELL_CENTERED_SIDE_RULE_CLASS;
       ruleEl.dataset["side"] = side;
       ruleEl.style.position = "absolute";
-      ruleEl.style.left = `${edgeX - shownWidth / 2}px`;
+      ruleEl.style.left = `clamp(0px, calc(${edgeX}px - ${shown} / 2), calc(${rowWidth}px - ${shown}))`;
       ruleEl.style.top = `${spacing.top}px`;
-      ruleEl.style.width = `${shownWidth}px`;
+      ruleEl.style.width = shown;
       ruleEl.style.height = `${boxHeight}px`;
       ruleEl.style.boxSizing = "border-box";
       ruleEl.style.pointerEvents = "none";
@@ -1289,7 +1297,9 @@ function renderTableFragment(fragment, block, measure, context, options = {}) {
 }
 export {
   TABLE_CLASS_NAMES,
+  TABLE_DEVICE_PIXEL_PROPERTY,
   cellTextRotationDegrees,
   renderNestedTable,
-  renderTableFragment
+  renderTableFragment,
+  tableDevicePixelStyle
 };

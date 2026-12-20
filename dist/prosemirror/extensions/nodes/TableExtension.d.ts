@@ -28,6 +28,23 @@ declare function getTableContext(state: EditorState): TableContextInfo;
 declare function isInTableCell(state: EditorState): boolean;
 declare function goToNextCell(): Command;
 declare function goToPrevCell(): Command;
+/** The row a row-below insertion opens: its table and its row index. */
+export type AddedRowTarget = {
+    tablePos: number;
+    rowIndex: number;
+};
+/**
+ * Where `addRowBelow` puts its row, read before the insertion: under the last
+ * row the selection covers (a merged cell covers every row it spans).
+ */
+export declare const addedRowTarget: (state: EditorState) => AddedRowTarget | undefined;
+/**
+ * Puts the caret in the first authored cell of a row. Tab in the last cell
+ * lands here after the row is added, wherever the insertion left the caret:
+ * the canonical commit may already have moved it into the new row, so a
+ * relative "next cell" move would skip a cell.
+ */
+export declare const goToRowStart: ({ tablePos, rowIndex }: AddedRowTarget) => Command;
 export declare const TableNodeExtension: (options?: Partial<Record<string, unknown>> | undefined) => NodeExtension;
 export declare const TableRowExtension: (options?: Partial<Record<string, unknown>> | undefined) => NodeExtension;
 export declare const TableCellExtension: (options?: Partial<Record<string, unknown>> | undefined) => NodeExtension;

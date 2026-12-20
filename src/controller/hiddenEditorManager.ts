@@ -106,8 +106,10 @@ import type { HistoryShortcutOwner } from "../prosemirror/extensions/core/histor
 import type { ExtensionManager } from "../prosemirror/extensions/ExtensionManager";
 import { ensureBaseDirectionInState } from "../prosemirror/extensions/features/AutoBidiDetectionExtension";
 import {
+  addedRowTarget,
   goToNextCell,
   goToPrevCell,
+  goToRowStart,
 } from "../prosemirror/extensions/nodes/TableExtension";
 import {
   toggleMarkForAllScripts,
@@ -1464,17 +1466,18 @@ export const createHiddenEditorManager = (
         const move = type === "nextCell" ? goToNextCell() : goToPrevCell();
         if (move(bodyView.state, dispatch) || type === "previousCell") return;
         // Tab in the last cell adds a row and moves into it, as Word does.
+        const target = addedRowTarget(bodyView.state);
         const addRow = deps
           .getExtensionManager()
           ?.getCommand("addRowBelow")?.();
-        if (addRow === undefined) {
+        if (addRow === undefined || target === undefined) {
           refuse("Adding a table row is unavailable.", {
             condition: CANONICAL_CONDITION.invalidRequest,
           });
           return;
         }
         if (executeCanonicalCommand(addRow) === true)
-          goToNextCell()(bodyView.state, dispatch);
+          goToRowStart(target)(bodyView.state, dispatch);
         return;
       }
       const session = editorSession.session;
@@ -2656,14 +2659,15 @@ export const createHiddenEditorManager = (
           if (move(storyView.state, dispatch)) return true;
           if (type === "previousCell") return false;
           // Tab in the last cell adds a row and moves into it, as Word does.
+          const target = addedRowTarget(storyView.state);
           const addRow = deps
             .getExtensionManager()
             ?.getCommand("addRowBelow")?.();
           const rowIntents =
-            addRow === undefined
+            addRow === undefined || target === undefined
               ? undefined
               : getCanonicalCommandIntents(addRow, storyView.state);
-          if (rowIntents === undefined) {
+          if (rowIntents === undefined || target === undefined) {
             refuse("Adding a table row is unavailable.", {
               condition: CANONICAL_CONDITION.invalidRequest,
             });
@@ -2681,7 +2685,7 @@ export const createHiddenEditorManager = (
             return false;
           }
           if (!publishStoryCommit(storyView, added.value)) return false;
-          goToNextCell()(storyView.state, dispatch);
+          goToRowStart(target)(storyView.state, dispatch);
           return true;
         }
         let prepared;

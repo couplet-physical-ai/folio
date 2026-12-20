@@ -20,7 +20,11 @@ import {
   renderParagraphFragment,
   sliceRunsForLine
 } from "./renderParagraph.js";
-import { renderTableFragment, TABLE_CLASS_NAMES } from "./renderTable.js";
+import {
+  renderTableFragment,
+  TABLE_CLASS_NAMES,
+  tableDevicePixelStyle
+} from "./renderTable.js";
 import { renderTextBoxFragment, TEXTBOX_CLASS_NAMES } from "./renderTextBox.js";
 class LayoutPainter {
   container = null;
@@ -171,5 +175,6 @@ export {
   renderParagraphFragment,
   renderTableFragment,
   renderTextBoxFragment,
-  sliceRunsForLine
+  sliceRunsForLine,
+  tableDevicePixelStyle
 };

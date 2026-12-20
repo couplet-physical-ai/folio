@@ -30,7 +30,11 @@ import {
   renderParagraphFragment,
   sliceRunsForLine,
 } from "./renderParagraph";
-import { renderTableFragment, TABLE_CLASS_NAMES } from "./renderTable";
+import {
+  renderTableFragment,
+  TABLE_CLASS_NAMES,
+  tableDevicePixelStyle,
+} from "./renderTable";
 import { renderTextBoxFragment, TEXTBOX_CLASS_NAMES } from "./renderTextBox";
 import type { RenderContext } from "./renderUtils";
 
@@ -46,6 +50,7 @@ export {
   renderLine,
   FRAGMENT_CLASS_NAMES,
   TABLE_CLASS_NAMES,
+  tableDevicePixelStyle,
   IMAGE_CLASS_NAMES,
   renderTextBoxFragment,
   TEXTBOX_CLASS_NAMES,
