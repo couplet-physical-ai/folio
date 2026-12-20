@@ -10196,6 +10196,7 @@ const DocxEditorComponent = forwardRef6(function DocxEditor({
   initialScrollTop,
   onScrollTopChange,
   onPagesChange,
+  onCommentsShownChange,
   showOutline: showOutlineProp = true,
   outlineDepth: outlineDepthProp,
   onOutlineDepthChange,
@@ -12254,6 +12255,7 @@ const DocxEditorComponent = forwardRef6(function DocxEditor({
       toast(canonicalRefusalNotice(error.ground, t));
     onError?.(error);
   }, [onError, t]);
+  const toggleCommentsRef = useRef19(() => {});
   useImperativeHandle6(ref, () => ({
     getReadOnlyReason: () => readOnlyReason,
     getDocument: () => buildCurrentDocument(),
@@ -12283,6 +12285,7 @@ const DocxEditorComponent = forwardRef6(function DocxEditor({
       pagedEditorRef.current?.scrollToPage(pageNumber);
     },
     scrollToParaId: (paraId, options) => pagedEditorRef.current?.scrollToParaId(paraId, options) ?? false,
+    toggleComments: () => toggleCommentsRef.current(),
     openPrintPreview: handleDirectPrint,
     print: handleDirectPrint,
     openFind: () => {
@@ -13089,6 +13092,20 @@ const DocxEditorComponent = forwardRef6(function DocxEditor({
     visibleCommentAuthorSet.size
   ]);
   const openCommentThreadCount = useMemo11(() => countOpenCommentThreads(comments), [comments]);
+  useLayoutEffect12(() => {
+    toggleCommentsRef.current = toggleComments;
+  });
+  const commentsShown = commentsSurface !== null;
+  const onCommentsShownChangeRef = useRef19(onCommentsShownChange);
+  useLayoutEffect12(() => {
+    onCommentsShownChangeRef.current = onCommentsShownChange;
+  });
+  useEffect16(() => {
+    onCommentsShownChangeRef.current?.({
+      shown: commentsShown,
+      openThreads: openCommentThreadCount
+    });
+  }, [commentsShown, openCommentThreadCount]);
   const outlineToggle = (() => {
     if (panelLayout.outline !== "drawer" && panelLayout.outline !== "expanded") {
       return "absent";
