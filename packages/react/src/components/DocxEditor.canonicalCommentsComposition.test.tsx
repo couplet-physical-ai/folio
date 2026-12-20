@@ -610,3 +610,42 @@ test("external loads refresh committed comments when selection and history stay 
     container.remove();
   }
 });
+
+test("a host toolbar shows and hides the comments through the ref and hears what they show", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const editor = createRef<DocxEditorRef>();
+  const messages = getFolioMessages("en");
+  const observer = createErrorObserver();
+  const heard: { shown: boolean; openThreads: number }[] = [];
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" timeZone="UTC" messages={messages}>
+          <DocxEditor
+            accessibleName="Document editor"
+            ref={editor}
+            document={createLoadedCommentDocument("A host's note")}
+            onError={observer.onError}
+            autoOpenReviewSidebar={false}
+            showToolbar={false}
+            onCommentsShownChange={(comments) => heard.push(comments)}
+          />
+        </IntlProvider>,
+      ),
+    );
+    await act(async () => editor.current?.ensureEditorView({ focus: false }));
+    expect(heard.at(-1)).toEqual({ shown: false, openThreads: 1 });
+    expect(container.textContent).not.toContain("A host's note");
+    await act(async () => editor.current?.toggleComments());
+    expect(heard.at(-1)).toEqual({ shown: true, openThreads: 1 });
+    expect(container.textContent).toContain("A host's note");
+    await act(async () => editor.current?.toggleComments());
+    expect(heard.at(-1)).toEqual({ shown: false, openThreads: 1 });
+    expect(observer.errors).toEqual([]);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});

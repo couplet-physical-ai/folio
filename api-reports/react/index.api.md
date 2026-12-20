@@ -383,6 +383,10 @@ export type DocxEditorProps = {
         current: number;
         total: number;
     }) => void;
+    onCommentsShownChange?: (comments: {
+        shown: boolean;
+        openThreads: number;
+    }) => void;
     showOutline?: boolean;
     outlineDepth?: OutlineDepth;
     onOutlineDepthChange?: (depth: OutlineDepth) => void;
@@ -451,6 +455,7 @@ export type DocxEditorRef = {
     getTotalPages: () => number;
     scrollToPage: (pageNumber: number) => void;
     scrollToParaId: (paraId: string, options?: ScrollToParaIdOptions) => boolean;
+    toggleComments: () => void;
     openPrintPreview: () => void;
     print: () => void;
     openFind: () => void;

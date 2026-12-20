@@ -576,6 +576,7 @@ const DocxEditorComponent = forwardRef<DocxEditorRef, DocxEditorProps>(
       initialScrollTop,
       onScrollTopChange,
       onPagesChange,
+      onCommentsShownChange,
       showOutline: showOutlineProp = true,
       outlineDepth: outlineDepthProp,
       onOutlineDepthChange,
@@ -3571,6 +3572,9 @@ const DocxEditorComponent = forwardRef<DocxEditorRef, DocxEditorProps>(
       [onError, t],
     );
 
+    // The comments toggle is made with the panels below; the handle calls the current one.
+    const toggleCommentsRef = useRef<() => void>(() => {});
+
     // Expose ref methods
     useImperativeHandle(
       ref,
@@ -3610,6 +3614,7 @@ const DocxEditorComponent = forwardRef<DocxEditorRef, DocxEditorProps>(
         },
         scrollToParaId: (paraId: string, options?: ScrollToParaIdOptions) =>
           pagedEditorRef.current?.scrollToParaId(paraId, options) ?? false,
+        toggleComments: () => toggleCommentsRef.current(),
         openPrintPreview: handleDirectPrint,
         print: handleDirectPrint,
         openFind: () => {
@@ -4671,6 +4676,20 @@ const DocxEditorComponent = forwardRef<DocxEditorRef, DocxEditorProps>(
       () => countOpenCommentThreads(comments),
       [comments],
     );
+    useLayoutEffect(() => {
+      toggleCommentsRef.current = toggleComments;
+    });
+    const commentsShown = commentsSurface !== null;
+    const onCommentsShownChangeRef = useRef(onCommentsShownChange);
+    useLayoutEffect(() => {
+      onCommentsShownChangeRef.current = onCommentsShownChange;
+    });
+    useEffect(() => {
+      onCommentsShownChangeRef.current?.({
+        shown: commentsShown,
+        openThreads: openCommentThreadCount,
+      });
+    }, [commentsShown, openCommentThreadCount]);
     const outlineToggle = ((): OutlineToggleState => {
       if (
         panelLayout.outline !== "drawer" &&

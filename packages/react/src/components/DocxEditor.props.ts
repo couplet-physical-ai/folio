@@ -303,6 +303,12 @@ export type DocxEditorProps = {
   /** First layout of each document, then changes to the one-based viewport page or page count. */
   onPagesChange?: (pages: { current: number; total: number }) => void;
   /**
+   * Whether the comments are on screen (a column or an open drawer) and how
+   * many threads are open, first after load and then on every change: what
+   * the toolbar's comments toggle shows, for a host that draws its own.
+   */
+  onCommentsShownChange?: (comments: { shown: boolean; openThreads: number }) => void;
+  /**
    * Whether to show the document outline when it has two or more headings
    * (default: true). The editor lays the page out between the outline (start
    * side) and the comments (end side) by the width it has, so neither covers
@@ -571,6 +577,11 @@ export type DocxEditorRef = {
    * Pass `options.highlight` to briefly flash it in a custom color.
    */
   scrollToParaId: (paraId: string, options?: ScrollToParaIdOptions) => boolean;
+  /**
+   * Show or hide the comments, as the toolbar's comments toggle does: a
+   * column beside the page where it fits, a drawer where it does not.
+   */
+  toggleComments: () => void;
   /** Open print preview */
   openPrintPreview: () => void;
   /** Print the document directly */
