@@ -1,0 +1,122 @@
+/**
+ * Drag Auto-Scroll Hook
+ *
+ * When the user is drag-selecting text and moves the mouse near the
+ * top or bottom edge of the scroll container, this hook auto-scrolls
+ * the container and continues extending the selection.
+ */
+
+import { useCallback, useRef } from "react";
+
+import {
+  getEditorScrollRoot,
+  scrollEditorBy,
+} from "@stll/folio-core/paged-layout/editorScrollRoot";
+
+/** Pixel distance from container edge where auto-scroll activates. */
+const EDGE_ZONE = 40;
+/** Maximum scroll speed in pixels per frame (~60fps). */
+const MAX_SPEED = 12;
+
+export type DragAutoScrollOptions = {
+  /** Ref to the pages container (used to resolve the marked scroll root). */
+  pagesContainerRef: React.RefObject<HTMLDivElement | null>;
+  /** Called during auto-scroll to extend the selection at the current mouse position. */
+  onScrollExtendSelection: (clientX: number, clientY: number) => void;
+};
+
+export function useDragAutoScroll({
+  pagesContainerRef,
+  onScrollExtendSelection,
+}: DragAutoScrollOptions): {
+  updateMousePosition: (clientX: number, clientY: number) => void;
+  stopAutoScroll: () => void;
+} {
+  const rafIdRef = useRef<number | null>(null);
+  const lastMouseRef = useRef({ x: 0, y: 0 });
+  const activeRef = useRef(false);
+
+  const getScrollParent = useCallback(
+    () => getEditorScrollRoot(pagesContainerRef.current),
+    [pagesContainerRef],
+  );
+
+  const stopAutoScroll = useCallback((): void => {
+    activeRef.current = false;
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+  }, []);
+
+  const tick = useCallback(
+    function scrollTick() {
+      if (!activeRef.current) {
+        return;
+      }
+
+      const container = getScrollParent();
+      if (!container) {
+        return;
+      }
+
+      const rect = container.getBoundingClientRect();
+      const { x: mx, y: my } = lastMouseRef.current;
+
+      let scrollDelta = 0;
+
+      if (my < rect.top + EDGE_ZONE) {
+        // Near top edge — scroll up
+        const proximity = Math.max(0, rect.top + EDGE_ZONE - my);
+        scrollDelta = -Math.min(MAX_SPEED, (proximity / EDGE_ZONE) * MAX_SPEED);
+      } else if (my > rect.bottom - EDGE_ZONE) {
+        // Near bottom edge — scroll down
+        const proximity = Math.max(0, my - (rect.bottom - EDGE_ZONE));
+        scrollDelta = Math.min(MAX_SPEED, (proximity / EDGE_ZONE) * MAX_SPEED);
+      }
+
+      if (scrollDelta !== 0) {
+        scrollEditorBy(container, scrollDelta);
+        // After scrolling, extend the selection to the (now shifted) mouse position
+        onScrollExtendSelection(mx, my);
+      }
+
+      rafIdRef.current = requestAnimationFrame(scrollTick);
+    },
+    [getScrollParent, onScrollExtendSelection],
+  );
+
+  const startAutoScroll = useCallback(() => {
+    if (activeRef.current) {
+      return;
+    }
+    activeRef.current = true;
+    rafIdRef.current = requestAnimationFrame(tick);
+  }, [tick]);
+
+  /**
+   * Call on every mousemove during drag to update the mouse position
+   * and start/stop auto-scroll as needed.
+   */
+  const updateMousePosition = useCallback(
+    (clientX: number, clientY: number): void => {
+      lastMouseRef.current = { x: clientX, y: clientY };
+      if (!activeRef.current) {
+        const container = getScrollParent();
+        if (!container) {
+          return;
+        }
+        const rect = container.getBoundingClientRect();
+        if (
+          clientY < rect.top + EDGE_ZONE ||
+          clientY > rect.bottom - EDGE_ZONE
+        ) {
+          startAutoScroll();
+        }
+      }
+    },
+    [getScrollParent, startAutoScroll],
+  );
+
+  return { updateMousePosition, stopAutoScroll };
+}

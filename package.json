@@ -1,0 +1,102 @@
+{
+  "name": "@stll/folio-react",
+  "version": "0.47.0-omz.1",
+  "description": "React editor for .docx documents: paginated editing, tracked changes, comments and collaboration in the browser, on the @stll/folio-core engine.",
+  "keywords": [
+    "document-editor",
+    "docx",
+    "editor",
+    "ooxml",
+    "prosemirror",
+    "react",
+    "word",
+    "wysiwyg"
+  ],
+  "homepage": "https://github.com/stella/folio",
+  "bugs": {
+    "url": "https://github.com/stella/folio/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "STLL",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/stella/folio.git",
+    "directory": "packages/react"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.*",
+    "!src/**/*.spec.*",
+    "!src/**/__tests__/**",
+    "!src/**/__fixtures__/**",
+    "!src/**/fixtures/**",
+    "!src/**/__snapshots__/**",
+    "skills",
+    "README.md",
+    "LICENSE",
+    "NOTICE.md",
+    "licenses",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "exports": {
+    ".": {
+      "aot": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./dialogs": {
+      "aot": "./src/dialogs.ts",
+      "types": "./dist/dialogs.d.ts",
+      "import": "./dist/dialogs.js",
+      "default": "./dist/dialogs.js"
+    },
+    "./messages/*": {
+      "aot": "./src/i18n/messages/*.ts",
+      "types": "./dist/i18n/messages/*.d.ts",
+      "import": "./dist/i18n/messages/*.js",
+      "default": "./dist/i18n/messages/*.js"
+    },
+    "./messages": {
+      "aot": "./src/i18n/messages.ts",
+      "types": "./dist/i18n/messages.d.ts",
+      "import": "./dist/i18n/messages.js",
+      "default": "./dist/i18n/messages.js"
+    },
+    "./editor.css": "./dist/editor.css",
+    "./standalone.css": "./dist/standalone.css"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@base-ui/react": "1.9.0",
+    "@stll/folio-core": "github:couplet-physical-ai/folio#768637cc1cdd129c33d6596477fa82eecf5bb2f3",
+    "@stll/folio-fonts": "^0.3.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "better-result": "3.0.1"
+  },
+  "peerDependencies": {
+    "prosemirror-commands": "^1.7.1",
+    "prosemirror-dropcursor": "^1.8.2",
+    "prosemirror-gapcursor": "^1.4.1",
+    "prosemirror-history": "^1.5.3",
+    "prosemirror-keymap": "^1.2.3",
+    "prosemirror-model": "^1.25.9",
+    "prosemirror-state": "^1.4.4",
+    "prosemirror-tables": "^1.8.5",
+    "prosemirror-transform": "^1.12.0",
+    "prosemirror-view": "^1.42.6",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "use-intl": ">=4.0.0"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts"
+}
