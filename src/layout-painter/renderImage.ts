@@ -1,0 +1,318 @@
+/**
+ * Image Renderer
+ *
+ * Renders image fragments to DOM. Handles:
+ * - Inline images
+ * - Anchored/floating images with z-index layering
+ * - Basic image sizing
+ */
+
+import type {
+  ImageBlock,
+  ImageFragment,
+  ImageMeasure,
+} from "../layout-engine/types";
+import { IMAGE_CLASS_NAMES } from "../render-dom/imageClassNames";
+import { imageLuminanceFilter } from "../utils/imageLuminance";
+import { writePaintedRange } from "../utils/paintedPositions";
+import { applySanitizedImageSrc } from "../utils/sanitizeImageSrc";
+import { anchorTargetAttrs, sanitizeExternalUrl } from "../utils/urlSecurity";
+import { paintedImageSource } from "./previewSvg";
+import type { RenderContext } from "./renderUtils";
+
+// eigenpal #424: shared visual-attrs helper used by the inline
+// (`renderParagraph`), block, and floating (`renderPage`,
+// `renderImageFragment`) image render sites. Currently honours
+// `wp:srcRect` crop (image-crop subset) and `a:alphaModFix` opacity
+// (opacity render pipeline).
+
+/**
+ * Structural shape required to apply OOXML per-image visual attributes:
+ * `wp:srcRect` crop fractions and `a:alphaModFix` opacity. `ImageRun` and
+ * `ImageBlock` both satisfy this, so callers don't need an adapter.
+ */
+export type ImageVisualAttrs = {
+  opacity?: number;
+  brightness?: number;
+  contrast?: number;
+  cropTop?: number;
+  cropRight?: number;
+  cropBottom?: number;
+  cropLeft?: number;
+};
+
+export type ImageBorderAttrs = {
+  borderWidth?: number;
+  borderColor?: string;
+  borderStyle?: string;
+};
+
+/**
+ * Paint image borders carried through the layout model. Folio's PM schema
+ * uses `borderStyle` (not upstream's `borderKind`); the painter mirrors the
+ * editor DOM serialization while keeping the authored image box size stable.
+ */
+export function applyImageBorder(
+  element: HTMLElement,
+  border: ImageBorderAttrs,
+): void {
+  if (border.borderWidth == null || border.borderWidth <= 0) {
+    return;
+  }
+  const borderStyle = border.borderStyle || "solid";
+  const borderColor = border.borderColor || "#000000";
+  element.style.border = `${border.borderWidth}px ${borderStyle} ${borderColor}`;
+  element.style.boxSizing = "border-box";
+}
+
+/**
+ * True when any visual attribute is set. Cheap call-site guard so the no-op
+ * common case skips the helper call.
+ *
+ * IMPORTANT: ProseMirror schema attrs default to `null`, not `undefined`,
+ * and a `null` survives `as number | undefined` casts in the layout bridge.
+ * Use `!= null` rather than `!== undefined` so default-null opacity / crop
+ * fields are not read as `0` (`null < 1` is `true`, `Math.max(0, null)` is
+ * `0`) — that bug otherwise hides every plain image behind `opacity: 0`.
+ */
+export function hasImageVisualAttrs(v: ImageVisualAttrs): boolean {
+  if (v.opacity != null && v.opacity < 1) {
+    return true;
+  }
+  return imageLuminanceFilter(v) !== undefined || hasImageCrop(v);
+}
+
+export function hasImageCrop(v: ImageVisualAttrs): boolean {
+  return Boolean(v.cropTop || v.cropRight || v.cropBottom || v.cropLeft);
+}
+
+/** Apply non-geometric opacity and luminance effects to an image element. */
+export function applyImageColorAttrs(
+  img: HTMLImageElement,
+  v: ImageVisualAttrs,
+): void {
+  if (v.opacity != null && v.opacity < 1) {
+    img.style.opacity = String(Math.max(0, v.opacity));
+  }
+  const filter = imageLuminanceFilter(v);
+  if (filter !== undefined) {
+    img.style.filter = filter;
+  }
+}
+
+/**
+ * Apply an OOXML `<a:srcRect>` crop to an `<img>` whose parent already has
+ * `overflow: hidden` and is sized to the *visible* (cropped) dimensions
+ * (this matches `wp:extent` semantics: the extent is the cropped
+ * frame, with `<a:stretch><a:fillRect/>` stretching the cropped source to
+ * fill it).
+ *
+ * Implementation: scale the `<img>` up so the visible region fills the
+ * parent, then shift it by the negative crop offsets so only that region
+ * remains in view. A naive `clip-path: inset(...)` is wrong here — it would
+ * leave the bitmap rendered at full extent size (so the wrong region shows)
+ * and only mask the rest, producing a squished image with blank bands.
+ *
+ * `fw = 1/(1-left-right)` and `fh = 1/(1-top-bottom)` are the inverse
+ * remaining-fractions; multiplying by 100% gives the upscaled width/height
+ * so the cropped slice exactly covers the parent.
+ *
+ * Caller should gate with `hasImageVisualAttrs(v)` to avoid the function
+ * call for plain images.
+ */
+export function applyImageVisualAttrs(
+  img: HTMLImageElement,
+  v: ImageVisualAttrs,
+): void {
+  applyImageColorAttrs(img, v);
+  const top = v.cropTop ?? 0;
+  const right = v.cropRight ?? 0;
+  const bottom = v.cropBottom ?? 0;
+  const left = v.cropLeft ?? 0;
+  if (!(top || right || bottom || left)) {
+    return;
+  }
+  const remainingW = 1 - left - right;
+  const remainingH = 1 - top - bottom;
+  // Guard against pathological crops that leave nothing visible; fall back
+  // to the original sizing rather than dividing by zero.
+  if (remainingW <= 0 || remainingH <= 0) {
+    return;
+  }
+  const fw = 1 / remainingW;
+  const fh = 1 / remainingH;
+  img.style.width = `${fw * 100}%`;
+  img.style.height = `${fh * 100}%`;
+  // Cropping deliberately enlarges the bitmap beyond its visible frame.
+  // Opt out of host image resets that cap replaced elements to their parent.
+  img.style.maxWidth = "none";
+  img.style.maxHeight = "none";
+  img.style.marginLeft = `${-left * fw * 100}%`;
+  const existingTransform = img.style.transform;
+  if (existingTransform) {
+    // The enlarged bitmap's center differs from the visible crop frame's
+    // center when opposite crop amounts are asymmetric. Rotate or flip around
+    // the visible center so the cropped region stays aligned with its frame.
+    const visibleCenterX = (left + 1 - right) * 50;
+    const visibleCenterY = (top + 1 - bottom) * 50;
+    img.style.transformOrigin = `${visibleCenterX}% ${visibleCenterY}%`;
+  }
+  if (top !== 0) {
+    // Vertical percentage margins resolve against the containing block's
+    // width, so they over-shift wide, shallow images. A percentage translate
+    // resolves against the enlarged bitmap itself: `top * fullHeight` is the
+    // exact source offset that must move above the clipped frame. Append the
+    // translation so source cropping occurs before any image flip or rotation.
+    const cropTransform = `translateY(${-top * 100}%)`;
+    img.style.transform = existingTransform
+      ? `${existingTransform} ${cropTransform}`
+      : cropTransform;
+  }
+  // Object-fit on the upscaled `<img>` would re-letterbox inside the
+  // enlarged box; force fill so the bitmap stretches to fw×fh.
+  img.style.objectFit = "fill";
+}
+
+/**
+ * Create an inline-block `<span>` wrapper sized to the visible (cropped)
+ * dimensions with `overflow: hidden`, then size+scale+shift the `<img>`
+ * inside it so only the cropped region of the bitmap is visible. See
+ * `applyImageVisualAttrs` for the geometry rationale.
+ *
+ * Use this for inline runs and block images where the painter does not
+ * already provide an overflow-clipped container.
+ */
+export function wrapImageWithCrop(
+  img: HTMLImageElement,
+  v: ImageVisualAttrs,
+  doc: Document,
+  outerStyle: {
+    display: "inline-block" | "block";
+    widthPx: number;
+    heightPx: number;
+  },
+): HTMLElement {
+  const wrapper = doc.createElement("span");
+  wrapper.style.display = outerStyle.display;
+  wrapper.style.overflow = "hidden";
+  wrapper.style.width = `${outerStyle.widthPx}px`;
+  wrapper.style.height = `${outerStyle.heightPx}px`;
+  // The inner `<img>` is scaled relative to the wrapper, so swap its pixel
+  // sizing for percentages and let applyImageVisualAttrs do the math.
+  img.style.width = "100%";
+  img.style.height = "100%";
+  applyImageVisualAttrs(img, v);
+  wrapper.append(img);
+  return wrapper;
+}
+
+/**
+ * Options for rendering an image fragment
+ */
+export type RenderImageFragmentOptions = {
+  document?: Document;
+};
+
+/**
+ * Render an image fragment to DOM
+ *
+ * @param fragment - The image fragment to render
+ * @param block - The full image block
+ * @param measure - The image measure
+ * @param context - Rendering context
+ * @param options - Rendering options
+ * @returns The image DOM element
+ */
+export function renderImageFragment(
+  fragment: ImageFragment,
+  block: ImageBlock,
+  _measure: ImageMeasure,
+  _context: RenderContext,
+  options: RenderImageFragmentOptions = {},
+): HTMLElement {
+  const doc = options.document ?? document;
+
+  // Create container div
+  const containerEl = doc.createElement("div");
+  containerEl.className = IMAGE_CLASS_NAMES.image;
+
+  if (fragment.isAnchored) {
+    containerEl.classList.add(IMAGE_CLASS_NAMES.imageAnchored);
+  }
+
+  // Basic styling
+  containerEl.style.position = "absolute";
+  containerEl.style.width = `${fragment.width}px`;
+  containerEl.style.height = `${fragment.height}px`;
+  containerEl.style.overflow = "hidden";
+
+  // Z-index for layering
+  if (fragment.zIndex !== undefined) {
+    containerEl.style.zIndex = String(fragment.zIndex);
+  }
+
+  // Behind document flag
+  if (block.anchor?.behindDoc) {
+    containerEl.style.zIndex = "-1";
+  }
+
+  // Store metadata
+  containerEl.dataset["blockId"] = String(fragment.blockId);
+
+  writePaintedRange(containerEl, fragment.pmStart, fragment.pmEnd);
+
+  // Create the actual image element. Only local data:/blob: sources are
+  // painted — remote or executable schemes are dropped (src left unset).
+  const imgEl = doc.createElement("img");
+  applySanitizedImageSrc(imgEl, paintedImageSource(block));
+  imgEl.alt = block.alt ?? "";
+
+  // Image sizing
+  imgEl.style.width = "100%";
+  imgEl.style.height = "100%";
+  imgEl.style.objectFit = "contain";
+  imgEl.style.display = "block";
+
+  // Apply transform if present (rotation, flip)
+  if (block.transform) {
+    imgEl.style.transform = block.transform;
+  }
+
+  // Scale/shift `<img>` so the cropped slice fills the overflow-hidden
+  // container (already sized to the visible extent above), plus emit
+  // `opacity` when set via `<a:alphaModFix>`.
+  if (hasImageVisualAttrs(block)) {
+    applyImageVisualAttrs(imgEl, block);
+  }
+
+  // Prevent dragging
+  imgEl.draggable = false;
+
+  // Wrap in hyperlink if image has a link
+  const hlinkHref = sanitizeExternalUrl(block.hlinkHref);
+  if (hlinkHref) {
+    const linkEl = doc.createElement("a");
+    linkEl.href = hlinkHref;
+    const { target, rel } = anchorTargetAttrs(undefined);
+    linkEl.target = target;
+    linkEl.rel = rel;
+    linkEl.style.display = "block";
+    linkEl.style.width = "100%";
+    linkEl.style.height = "100%";
+    linkEl.append(imgEl);
+    containerEl.append(linkEl);
+  } else {
+    containerEl.append(imgEl);
+  }
+
+  // Cropped images clip an overflow-hidden container around a scaled `<img>`,
+  // so a border on the `<img>` itself is invisible. Paint on the container
+  // instead; uncropped images keep the border on the `<img>`.
+  if (hasImageCrop(block)) {
+    applyImageBorder(containerEl, block);
+  } else {
+    applyImageBorder(imgEl, block);
+  }
+
+  return containerEl;
+}

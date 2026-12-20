@@ -1,0 +1,148 @@
+import { Result, type TaggedErrorClass } from "better-result";
+import type { EditorState } from "prosemirror-state";
+import { type BatchRejection, type DocumentBatch, type DocumentOp, type IdLease, type IdLeaseRefusal } from "@stll/docx-core/ops";
+import type { CanonicalCommit, CanonicalSession, CanonicalSessionError } from "../canonical/canonicalSession.js";
+import { type CanonicalPresenceUser, type CanonicalRemotePresence } from "./canonicalPresence.js";
+import type { CanonicalRoomTransport } from "./canonicalRoomTransport.js";
+declare const CanonicalCollaborationErrorBase: TaggedErrorClass<"CanonicalCollaborationError">;
+/**
+ * Why a session could not join a room or stopped following it.
+ * `snapshotMismatch`: the room was seeded from another DOCX. `edited`: the
+ * session was edited before it joined. `leaseRefused`: the authority granted
+ * no id lease. `sessionRefused`: the host could not open the session.
+ * `diverged`: the session refused an edit the room sequenced, or a local
+ * commit the room could not take; it no longer follows the room.
+ */
+export declare class CanonicalCollaborationError extends CanonicalCollaborationErrorBase<{
+    message: string;
+    reason: "snapshotMismatch" | "edited" | "leaseRefused" | "sessionRefused" | "diverged";
+    cause?: unknown;
+}> {
+}
+/** Where the session's projection is shown. */
+export type CanonicalCollaborationEditor = {
+    /** The editor state the session's projection is shown in now. */
+    state: () => EditorState;
+    /**
+     * Publish a staged commit (`publishCanonicalProjection`) and show the state
+     * it produced, as for a local commit.
+     */
+    publish: (commit: CanonicalCommit) => Result<void, CanonicalSessionError>;
+};
+/**
+ * What the host is told. `localEditRefused`: a local edit the room could not
+ * merge, taken back from the document. `synced`: the session caught up with
+ * the revision the room had when it joined. `leaseRefused`: no more ids of a
+ * kind; edits minting them are refused until the room is compacted.
+ * `pending`: how many local batches the room has not sequenced yet, each
+ * time that changes; at 0 every local edit is in the journal, so a host may
+ * take a durable cut of the room. `stopped`: the session no longer follows
+ * the room.
+ */
+export type CanonicalCollaborationEvent = {
+    type: "localEditRefused";
+    opId: string;
+    reason: BatchRejection;
+    ops: readonly DocumentOp[];
+} | {
+    type: "synced";
+    rev: number;
+} | {
+    type: "pending";
+    batches: number;
+} | {
+    type: "leaseRefused";
+    refusal: IdLeaseRefusal;
+} | {
+    type: "stopped";
+    error: CanonicalCollaborationError;
+};
+export type CanonicalCollaborationPeer = {
+    session: CanonicalSession;
+    editor: CanonicalCollaborationEditor;
+};
+export type CanonicalCollaborationOptions = {
+    transport: CanonicalRoomTransport;
+    /** This actor's identity in the room, stable across its reloads. */
+    actor: string;
+    /** `canonicalSnapshotId` of the DOCX this actor opened. */
+    snapshot: string;
+    /**
+     * Create the session over the opened DOCX with the granted lease
+     * (`createCanonicalSession(document, styles, { idLease })`) and the editor
+     * that shows it. It must not be edited before it joins.
+     */
+    open: (idLease: IdLease) => Result<CanonicalCollaborationPeer, CanonicalSessionError>;
+    onEvent?: (event: CanonicalCollaborationEvent) => void;
+    /** Ask for another block of a kind once fewer ids than this remain. */
+    renewBelow?: number;
+    /**
+     * Share this peer's selection with the room's other peers and follow
+     * theirs, over the transport's presence channel.
+     */
+    presence?: {
+        user: CanonicalPresenceUser;
+    };
+};
+/** Another peer's presence, as this session shows it. */
+export type CanonicalRemotePeer = CanonicalRemotePresence & {
+    /** Editor positions in the session's projection, when both ends show there. */
+    shown: {
+        anchor: number;
+        head: number;
+    } | undefined;
+};
+/** The room's other peers' selections, and this peer's own. */
+export type CanonicalCollaborationPresence = {
+    /**
+     * Publish this peer's selection as the editor shows it now. The host
+     * calls it when the selection moves; the controller publishes after each
+     * remote edit and each revision the room confirms.
+     */
+    update(): void;
+    /** Every other peer that published, moved into this session's document. */
+    peers(): readonly CanonicalRemotePeer[];
+    /** Called when what `peers` returns may have changed; returns the unsubscribe. */
+    onChange(listener: () => void): () => void;
+};
+export type CanonicalCollaboration = {
+    readonly session: CanonicalSession;
+    /** The last revision the session applied. */
+    readonly headRev: number;
+    /** Local batches the room has not sequenced yet. */
+    readonly pending: readonly DocumentBatch[];
+    readonly stopped: boolean;
+    /** Undefined unless the host asked for presence and the transport carries it. */
+    readonly presence: CanonicalCollaborationPresence | undefined;
+    /**
+     * Apply what waited for a composition. The controller also catches up on
+     * its next delivery.
+     */
+    flush(): void;
+    /** Stop following the room; pending batches stay unsent. */
+    leave(): void;
+};
+/**
+ * A deliberate defect, for tests that must show their property detects it.
+ * @internal
+ */
+export type CanonicalCollaborationFault = "unrebasedRemote" | "freshOpIdOnResubmit";
+/**
+ * Join one canonical session to a sequenced room.
+ *
+ * The room starts from its base DOCX at revision 0; the session opens that
+ * same DOCX (checked by snapshot identity, refused on a mismatch) and replays
+ * the journal from revision 0. Each local commit is enqueued on the
+ * optimistic client (a fresh operation id, the client's head revision) and
+ * submitted, one at a time. A sequenced batch goes through the client first,
+ * which rebases the pending local batches over it, then into the session
+ * through `prepareRemote` with the change the client reported. A refused
+ * local batch is taken back the same way and reported as `localEditRefused`.
+ * After a disconnection the unanswered batch is submitted again under the
+ * same operation id, and the journal is read again after the last applied
+ * revision.
+ */
+export declare const joinCanonicalRoom: (options: CanonicalCollaborationOptions) => Promise<Result<CanonicalCollaboration, CanonicalCollaborationError>>;
+/** @internal `joinCanonicalRoom` with a deliberate defect, for tests. */
+export declare const connectCanonicalRoom: ({ transport, actor, snapshot, open, onEvent, renewBelow, presence: presenceOptions, }: CanonicalCollaborationOptions, fault?: CanonicalCollaborationFault) => Promise<Result<CanonicalCollaboration, CanonicalCollaborationError>>;
+export {};

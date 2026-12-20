@@ -1,0 +1,47 @@
+/**
+ * Lifted from
+ * https://github.com/eigenpal/docx-editor/blob/main/packages/core/src/utils/hexId.ts
+ * (Apache-2.0). Keep the bound and the comments in sync upstream.
+ * folio divergence: `00000000` is excluded from both generators — Word
+ * treats a zero `w14:paraId` as unassigned, so it must never be minted.
+ */
+/**
+ * Strictest OOXML `ST_LongHexNumber` upper bound (exclusive) across the
+ * fields this helper feeds: `w14:paraId` / `w14:textId` / comment
+ * `paraId` (`< 0x80000000`) and `w16cid:commentId/@durableId`
+ * (`< 0x7FFFFFFF`). Generated ids must stay strictly below this value
+ * to survive both Word ("Document Recovery — Table Properties") and
+ * strict OOXML validators.
+ */
+export declare const MAX_HEX_ID_EXCLUSIVE = 2147483647;
+/**
+ * OOXML `ST_LongHexNumber` shape: exactly 8 hex digits (`xsd:hexBinary`,
+ * length 4 bytes). `w14:paraId` / `w14:textId` / comment `paraId` /
+ * `w15:paraIdParent` are all typed this way. A value that doesn't match this
+ * is not a real Word id — it must not be trusted as one (e.g. echoed
+ * unescaped into serialized XML attributes).
+ */
+export declare const HEX_ID_PATTERN: RegExp;
+/** Whether `value` is a well-formed 8-hex-digit OOXML long-hex id. */
+export declare const isValidHexId: (value: string | undefined | null) => boolean;
+/**
+ * Random 8-char uppercase hex id, matching Microsoft's `w14:paraId`
+ * extension format (also reused for comment `paraId` / `durableId`).
+ *
+ * Range is `[1, MAX_HEX_ID_EXCLUSIVE)` = `[1, 0x7FFFFFFE]` — zero is
+ * excluded because Word reads `w14:paraId="00000000"` as "no id".
+ *
+ * Uses `Math.random()` rather than `crypto.randomUUID()` so the
+ * generator works in non-secure contexts (file://, web workers).
+ */
+export declare const generateHexId: () => string;
+/**
+ * Deterministic 8-char uppercase hex id (FNV-1a over `seed`), `< 0x7FFFFFFF`.
+ * Re-deriving from the same seed mints the same id, so content/position-derived
+ * ids (block paraIds, comment thread keys) are stable across saves.
+ *
+ * A hash of exactly zero is remapped to `1`: `00000000` is Word's "no id"
+ * sentinel, and remapping only that one (already invalid) output keeps every
+ * previously shipped deterministic id unchanged.
+ */
+export declare const deterministicHexId: (seed: string) => string;

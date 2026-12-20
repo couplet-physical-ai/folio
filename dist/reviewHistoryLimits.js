@@ -1,0 +1,5 @@
+// src/reviewHistoryLimits.ts
+var MAX_REVIEW_HISTORY_ATTRIBUTE_LENGTH = 32768;
+export {
+  MAX_REVIEW_HISTORY_ATTRIBUTE_LENGTH
+};

@@ -1,0 +1,2722 @@
+import { Result, TaggedError, type TaggedErrorClass } from "better-result";
+import {
+  DOMParser as PMDOMParser,
+  DOMSerializer,
+  type Mark,
+  type ResolvedPos,
+  Slice,
+} from "prosemirror-model";
+import type {
+  Command,
+  EditorState,
+  Plugin,
+  Transaction,
+} from "prosemirror-state";
+import {
+  EditorState as PMEditorState,
+  Plugin as PMPlugin,
+  Selection as PMSelection,
+  TextSelection,
+} from "prosemirror-state";
+import { CellSelection } from "prosemirror-tables";
+import type { DirectEditorProps, MarkViewConstructor } from "prosemirror-view";
+import { EditorView } from "prosemirror-view";
+
+import {
+  type CreateCommentOp,
+  documentStories,
+  freshCommentId,
+  OP_STORIES,
+  type OpStory,
+  sameStory,
+  type TextPosition,
+} from "@stll/docx-core/ops";
+/**
+ * Hidden-editor view lifecycle manager
+ *
+ * Framework-agnostic owner of the off-screen ProseMirror EditorView. Holds the
+ * view plus the bookkeeping that decides when an incoming document is a truly
+ * external change (vs. an internal edit echoed back through props), builds the
+ * editor state and `editorProps`, and composes the slice-2a imperative API so
+ * the API and the lifecycle share one view owner. The React adapter
+ * (`HiddenProseMirror`) keeps the input refs and its effects (which decide
+ * *when* to act) and drives this manager through the methods below.
+ */
+
+import {
+  canonicalCommentBody,
+  type CanonicalCommentCommand,
+  compileCanonicalComments,
+} from "../canonical/canonicalComments";
+import { createCanonicalSectionPropertiesOperation } from "../canonical/canonicalOperations";
+import { CanonicalPublicOperations } from "../canonical/canonicalPublicOperations";
+import { restoreCanonicalSelection } from "../canonical/canonicalSelection";
+import {
+  type CanonicalCommit,
+  type CanonicalHistoryDrop,
+  type CanonicalHistoryEffect,
+  type CanonicalSession,
+  CanonicalSessionError,
+  type CanonicalSessionMode,
+  createCanonicalSession,
+  createCanonicalSessionTaking,
+  publishCanonicalProjection,
+} from "../canonical/canonicalSession";
+import {
+  derivedFieldOps,
+  fieldInsertionParagraph,
+} from "../canonical/derivedFields";
+import { takeOwnedDocument } from "../docx/canonicalSessionInput";
+import { parseDocx } from "../docx/parser";
+import { environmentFieldClock, type FieldClock } from "../fields/fieldClock";
+import { clipboardTransformPlugin } from "../internal/clipboardTransformPlugin";
+import {
+  type EditingFontContext,
+  editingFontContextOf,
+  editingFontFamily,
+} from "../layout-bridge/convert/editingFont";
+import {
+  type HiddenEditorStateReason,
+  recordHiddenEditorPhase,
+  recordHiddenEditorStateCreate,
+} from "../layout-engine/layoutInstrumentation";
+import type { Layout } from "../layout-engine/types";
+import type { EditorMode } from "../managers/EditorModeManager";
+import { suppressHiddenEditorScrollToSelection } from "../paged-layout/hiddenEditorScroll";
+import {
+  isReadOnlyEditKey,
+  refuseReadOnlyKey,
+} from "../paged-layout/readOnlyEditAttempt";
+import {
+  getCanonicalCommandIntents,
+  getCanonicalHistoryDirection,
+} from "../prosemirror/canonicalCommands";
+import { canonicalSelectionRange } from "../prosemirror/canonicalSelectionRange";
+import { caretWordAt } from "../prosemirror/caretWord";
+import { registerClipboardIntentHandler } from "../prosemirror/clipboardIntent";
+import { pasteWithoutFormatting } from "../prosemirror/commands/pastePlainText";
+import {
+  createCommentRecordsPlugin,
+  isCommentRecordsSync,
+} from "../prosemirror/commentRecords";
+import { createEmptyDoc, toProseDoc } from "../prosemirror/conversion";
+import { retainMarkupViewSource } from "../prosemirror/conversion/markupViewSource";
+import { registerEditorCommandOwner } from "../prosemirror/executeEditorCommand";
+import type { HistoryShortcutOwner } from "../prosemirror/extensions/core/historyCommands";
+import type { ExtensionManager } from "../prosemirror/extensions/ExtensionManager";
+import { ensureBaseDirectionInState } from "../prosemirror/extensions/features/AutoBidiDetectionExtension";
+import {
+  toggleMarkForAllScripts,
+  toggleUnderlineMark,
+} from "../prosemirror/extensions/marks/markUtils";
+import { REVISION_MARK_NAMES } from "../prosemirror/keptRangeBoundaries";
+import {
+  adoptNativeSelection,
+  createNativeNavigationPlugin,
+  createNativeSelectionRefreshPlugin,
+  isCompositionKeyDown,
+} from "../prosemirror/nativeSelection";
+import {
+  NoteReferenceReplayDefect,
+  noteReferenceTransactionIssue,
+} from "../prosemirror/noteReferenceOccurrences";
+import { ensureParaIdsInDoc } from "../prosemirror/paraIds";
+import { createDocumentNumberingPlugin } from "../prosemirror/plugins/documentNumbering";
+import {
+  createDocumentStyleContextPlugin,
+  createDocumentStylesPlugin,
+} from "../prosemirror/plugins/documentStyles";
+import { createHiddenEditorLayoutWindowPlugin } from "../prosemirror/plugins/hiddenEditorLayoutWindow";
+import { templateDirectivesKey } from "../prosemirror/plugins/templateDirectives";
+import {
+  getTemplateSlashMenu,
+  markTemplateSlashInput,
+  templateSlashMenuKey,
+} from "../prosemirror/plugins/templateSlashMenu";
+import { schema } from "../prosemirror/schema";
+import {
+  CANONICAL_CONDITION,
+  CANONICAL_RULE,
+  type CanonicalRefusalGround,
+} from "../types/canonicalCapabilities";
+import type { Document, StyleDefinitions } from "../types/document";
+import {
+  type DeepReadonly,
+  readModel,
+  type ReadonlyDocument,
+} from "../types/documentModel";
+import type { FolioDerivedFields } from "../types/fields";
+import type { RemoteSelection } from "../types/remote-selection";
+import { INTERNAL_CLIPBOARD_TYPE } from "../utils/clipboardFiles";
+import {
+  type AnonymizationStorySource,
+  createAnonymizationHighlights,
+  type FolioAnonymizationTerm,
+  NO_ANONYMIZATION_TERMS,
+} from "./anonymizationHighlights";
+import {
+  canTriggerAutocomplete,
+  classifyAutocompleteEdit,
+  createAutocompleteSuggestion,
+  nextAutocompleteWord,
+} from "./autocompleteSuggestion";
+import {
+  type CanonicalCopy,
+  canonicalCopy,
+  canonicalCopyContent,
+  type CanonicalPasteCommit,
+  type CanonicalPasteError,
+  type CanonicalPasteWarning,
+  draggedSelection,
+  prepareCanonicalDrop,
+  prepareCanonicalPaste,
+} from "./canonicalClipboard";
+import {
+  type ClipboardPackageParts,
+  readClipboardPackageParts,
+  sliceAnnotationMarkup,
+  sliceKeptMarkup,
+} from "./canonicalClipboardParts";
+import {
+  createCanonicalInputBoundary,
+  unclassifiedMutationMessage,
+} from "./canonicalInput";
+import {
+  type CanonicalRoomCollaboration,
+  type CanonicalRoomEditor,
+  openCanonicalRoomEditor,
+} from "./canonicalRoomEditor";
+import {
+  prepareCanonicalAutoformat,
+  prepareCanonicalCommands,
+  prepareCanonicalStructure,
+} from "./canonicalStructure";
+import {
+  createHiddenEditorApi,
+  type HiddenEditorApi,
+  type HiddenEditorAutocomplete,
+} from "./hiddenEditorApi";
+import { handleReadOnlySelectionKeyDown } from "./readOnlySelection";
+
+const CanonicalSessionRefusalErrorBase: TaggedErrorClass<"CanonicalSessionRefusalError"> =
+  TaggedError("CanonicalSessionRefusalError");
+
+/** A refused input, with whether the session lacks the capability or the document forbids it. */
+export class CanonicalSessionRefusalError extends CanonicalSessionRefusalErrorBase<{
+  ground: CanonicalRefusalGround;
+  message: string;
+}> {}
+
+type ActiveEditorSession =
+  | { type: "unopened" }
+  | { type: "canonical"; session: CanonicalSession }
+  | { type: "refused"; reason: string; documentIdentity: string | null };
+
+// Initial-load normalization. `appendTransaction` does not fire for the seed
+// document, so the paraId allocator and RTL base-direction detection are
+// applied imperatively to freshly created states.
+/**
+ * Clipboard text takes the caret's formatting, never its revision: text
+ * pasted inside struck or inserted text is new input, which the session marks
+ * for its own mode. It carries no comment either: a range around the caret
+ * holds it. Otherwise the text reads as ProseMirror's own parse.
+ */
+const parseCanonicalClipboardText = (
+  text: string,
+  $context: ResolvedPos,
+  _plain: boolean,
+  view: EditorView,
+): Slice => {
+  const { schema: viewSchema } = view.state;
+  const marks = $context
+    .marks()
+    .filter(
+      ({ type }) =>
+        !REVISION_MARK_NAMES.has(type.name) && type.name !== "comment",
+    );
+  const serializer = DOMSerializer.fromSchema(viewSchema);
+  const owner = view.dom.ownerDocument;
+  const dom = owner.createElement("div");
+  for (const block of text.split(/(?:\r\n?|\n)+/u)) {
+    const paragraph = dom.appendChild(owner.createElement("p"));
+    if (block)
+      paragraph.append(
+        serializer.serializeNode(viewSchema.text(block, marks), {
+          document: owner,
+        }),
+      );
+  }
+  const parser =
+    view.someProp("clipboardParser") ??
+    view.someProp("domParser") ??
+    PMDOMParser.fromSchema(viewSchema);
+  return parser.parseSlice(dom, {
+    preserveWhitespace: true,
+    context: $context,
+  });
+};
+
+const normalizeLocalSeedState = (state: EditorState): EditorState =>
+  ensureBaseDirectionInState(state);
+
+export type HiddenProseMirrorRemoteSelection = RemoteSelection;
+
+const HIDDEN_EDITOR_ATTRIBUTES = {
+  "aria-label": "Document content",
+  "aria-multiline": "true",
+  autocapitalize: "off",
+  autocomplete: "off",
+  autocorrect: "off",
+  role: "textbox",
+  spellcheck: "false",
+  translate: "no",
+};
+
+/**
+ * Create ProseMirror state from document
+ *
+ * When an ExtensionManager is provided, it supplies the schema. The state
+ * paints the document before the canonical session's state replaces it, so it
+ * carries none of the extensions' editing plugins.
+ */
+export type CreateHiddenEditorStateOptions = {
+  /** The model; the editor state is built from it through `readModel`. */
+  document: ReadonlyDocument | null;
+  styles?: DeepReadonly<StyleDefinitions> | null | undefined;
+  manager?: ExtensionManager | undefined;
+  externalPlugins?: Plugin[] | undefined;
+  reason?: HiddenEditorStateReason | undefined;
+};
+
+export function createHiddenEditorState(
+  options: CreateHiddenEditorStateOptions,
+): EditorState {
+  const {
+    document: model,
+    styles,
+    manager,
+    externalPlugins = [],
+    reason = "mount",
+  } = options;
+  recordHiddenEditorStateCreate(reason);
+  const document = model && readModel(model);
+
+  const activeSchema = manager?.getSchema() ?? schema;
+  let localDoc = createEmptyDoc();
+  if (document) {
+    const startedAt = performance.now();
+    localDoc =
+      styles === undefined || styles === null
+        ? toProseDoc(document)
+        : toProseDoc(document, { styles });
+    localDoc = ensureParaIdsInDoc(localDoc);
+    recordHiddenEditorPhase(
+      reason,
+      "to-prose-doc",
+      performance.now() - startedAt,
+    );
+  } else {
+    localDoc = ensureParaIdsInDoc(localDoc);
+  }
+
+  // Expose the document's styles to style-aware commands (e.g. the Enter
+  // handler's `w:next` switch from heading to body text).
+  const styleResolverPlugin = createDocumentStylesPlugin(
+    styles ?? document?.package.styles,
+  );
+  const numberingPlugin = createDocumentNumberingPlugin(
+    document?.package.numbering,
+  );
+  // Numbering comes first: other plugins read it while they apply a
+  // transaction, which only sees the states of the plugins before them. The
+  // state only paints the document until the canonical session's state
+  // replaces it, so no editing plugin of the extensions is installed.
+  const plugins: Plugin[] = [
+    numberingPlugin,
+    createCommentRecordsPlugin(document?.package.document.comments ?? []),
+    ...externalPlugins,
+    styleResolverPlugin,
+    createHiddenEditorLayoutWindowPlugin(),
+  ];
+
+  const startedAt = performance.now();
+  const state = normalizeLocalSeedState(
+    PMEditorState.create({
+      doc: localDoc,
+      schema: activeSchema,
+      plugins,
+    }),
+  );
+  recordHiddenEditorPhase(
+    reason,
+    "editor-state",
+    performance.now() - startedAt,
+  );
+  return state;
+}
+
+function syncHiddenEditorAccessibility(
+  view: EditorView,
+  readOnly: boolean,
+): void {
+  const { dom } = view;
+  if (!dom.hasAttribute("tabindex")) {
+    dom.tabIndex = 0;
+  }
+  dom.setAttribute("aria-readonly", readOnly ? "true" : "false");
+}
+
+export type HiddenEditorManagerDeps = {
+  getHost: () => HTMLElement | null;
+  getDocument: () => ReadonlyDocument | null;
+  getStyles: () => DeepReadonly<StyleDefinitions> | null | undefined;
+  getExtensionManager: () => ExtensionManager | undefined;
+  getExternalPlugins: () => Plugin[];
+  /** The room the session joins. */
+  getCanonicalRoom?: () => CanonicalRoomCollaboration | undefined;
+  getReadOnly: () => boolean;
+  /** The terms the host wants highlighted; none when unset. */
+  getAnonymizationTerms?: () => readonly FolioAnonymizationTerm[];
+  /** The fields whose display text the host derives; none when unset. */
+  getDerivedFields?: () => FolioDerivedFields | undefined;
+  /**
+   * Who answers the undo and redo keys in a canonical session; the editor's
+   * when unset. With `"host"`, the keys change nothing in any story's view and
+   * the host undoes through the API.
+   */
+  getHistoryShortcuts?: () => HistoryShortcutOwner;
+  /**
+   * A canonical commit was published in any story, with what it did to the
+   * session's undo history; for a host that mirrors the steps in its own
+   * undo stack.
+   */
+  onCanonicalHistory?: (effect: CanonicalHistoryEffect) => void;
+  /**
+   * A peer's edit left local history steps unusable; for a host that
+   * mirrors the steps, how many it dropped from the bottom of each stack.
+   */
+  onCanonicalHistoryDrop?: (drop: CanonicalHistoryDrop) => void;
+  getEditingMode?: () => EditorMode;
+  getSuggestionAuthor?: () => string;
+  onSessionRefusal?: (
+    reason: string,
+    ground: CanonicalRefusalGround,
+    error?: Error,
+  ) => void;
+  /**
+   * Identity of the loaded document as tracked by the adapter's loader: the
+   * same value across internal edits (so typing does not trigger an external
+   * re-sync) and a distinct value per load.
+   */
+  getDocumentIdentity: () => string;
+  /** Document context for the API's `getDocument` (PM state -> Document). */
+  getDocumentContext: () => ReadonlyDocument | null;
+  /** Latest paginated layout for page-dependent field updates (PAGEREF, PAGE, STYLEREF). */
+  getLayout?: () => Layout | null;
+  /** Clock for DATE/TIME field updates; defaults to the environment. */
+  getFieldClock?: () => FieldClock;
+  onTransaction: (update: HiddenEditorTransactionUpdate) => void;
+  /**
+   * A canonical composition changed what the view shows without a document
+   * change: its provisional text grew or shrank, or it ended. A layout pass
+   * reads the live view, so the painted text and caret follow the composition
+   * as it grows, and the pass after it ends replaces the provisional text.
+   * Nothing reaches the host's change callbacks, the history or a room until
+   * the composition commits.
+   */
+  onCanonicalCompositionLayout: () => void;
+  /**
+   * The embedded-font families the painter resolves runs with, so the view
+   * draws text with the faces painted text uses.
+   */
+  getEmbeddedFontFamilyMap: () => ReadonlyMap<string, string> | undefined;
+  onSelectionChange: (state: EditorState) => void;
+  onKeyDown: (view: EditorView, event: KeyboardEvent) => boolean;
+  onCopy?: () => void;
+  onCut?: () => void;
+  onPaste?: () => void;
+  /**
+   * A paste in any story put something else in place of kept markup whose
+   * package parts could not come with it: its preview picture, the text it
+   * holds, or nothing.
+   */
+  onCanonicalPasteWarnings?: (
+    warnings: readonly CanonicalPasteWarning[],
+  ) => void;
+  onReadOnlyEditAttempt: () => void;
+  onEditorViewReady: (view: EditorView) => void;
+  onEditorViewDestroy: () => void;
+  onRemoteSelectionsChange: (
+    selections: HiddenProseMirrorRemoteSelection[],
+  ) => void;
+};
+
+export type HiddenEditorTransactionUpdate = {
+  transactions: readonly Transaction[];
+  newState: EditorState;
+  docChanged: boolean;
+};
+
+type PreventableDomEvent = { preventDefault: () => void };
+
+export const createHiddenEditorClipboardHandlers = (
+  deps: Pick<
+    HiddenEditorManagerDeps,
+    "getReadOnly" | "onCopy" | "onCut" | "onPaste" | "onReadOnlyEditAttempt"
+  >,
+) => ({
+  copy: () => {
+    deps.onCopy?.();
+    return false;
+  },
+  cut: (_view: unknown, event: PreventableDomEvent): boolean => {
+    if (!deps.getReadOnly()) {
+      deps.onCut?.();
+      return false;
+    }
+    deps.onReadOnlyEditAttempt();
+    event.preventDefault();
+    return true;
+  },
+  paste: (_view: unknown, event: PreventableDomEvent): boolean => {
+    if (!deps.getReadOnly()) {
+      deps.onPaste?.();
+      return false;
+    }
+    deps.onReadOnlyEditAttempt();
+    event.preventDefault();
+    return true;
+  },
+});
+
+export type HiddenEditorManager = {
+  /** Whether the canonical owner still holds a provisional composition. */
+  isCanonicalComposing: () => boolean;
+  /** Draw the view's text again with the painter's current font context. */
+  refreshFonts: () => void;
+  /** Request the view (sets the requested flag, then attempts creation). */
+  ensureView: () => void;
+  /** Re-attempt a previously-requested-but-deferred creation (no-op otherwise). */
+  retryViewCreation: () => void;
+  isViewRequested: () => boolean;
+  destroyView: () => void;
+  syncExternalDocument: () => void;
+  syncEditable: () => void;
+  getView: () => EditorView | null;
+  isInitialized: () => boolean;
+  api: HiddenEditorApi;
+  /**
+   * The canonical session's own document, or null outside one, without the
+   * copy `api.getCanonicalDocument` makes for hosts. Each edit replaces it, so
+   * it stays as read; the editor's own story managers read it and never
+   * change it.
+   */
+  readCanonicalDocument: () => ReadonlyDocument | null;
+};
+
+const isTemplatePlugin = (plugin: Plugin) =>
+  templateDirectivesKey.owns(plugin) || templateSlashMenuKey.owns(plugin);
+
+export const createHiddenEditorManager = (
+  hostDeps: HiddenEditorManagerDeps,
+): HiddenEditorManager => {
+  /** The session's place in the canonical room the host named, if any. */
+  let room: CanonicalRoomEditor | undefined;
+  // A session in a room takes local edits only once the room granted its id
+  // lease, and none once it stopped following the room. Its peers' edits
+  // publish regardless (`publishRemote`).
+  const deps: HiddenEditorManagerDeps = {
+    ...hostDeps,
+    getReadOnly: () =>
+      hostDeps.getReadOnly() || (room !== undefined && !room.editable),
+    onSelectionChange: (state) => {
+      hostDeps.onSelectionChange(state);
+      room?.selectionChanged();
+    },
+    onTransaction: (update) => {
+      hostDeps.onTransaction(update);
+      if (update.docChanged) room?.documentChanged();
+    },
+  };
+  let view: EditorView | null = null;
+  /** The font context the view's font runs resolve with; see `refreshFonts`. */
+  let editingFonts: EditingFontContext = {};
+  // Adjacent runs often share font slots across paragraph boundaries. Keep
+  // only the resolved stack, never a DOM node a composition might mutate.
+  let lastFont: { mark: Mark; family: string | null } | undefined;
+  const editingMarkViews = (
+    document: ReadonlyDocument | null,
+  ): Record<string, MarkViewConstructor> => {
+    lastFont = undefined;
+    editingFonts = editingFontContextOf(
+      document,
+      deps.getEmbeddedFontFamilyMap(),
+    );
+    return {
+      fontFamily: (mark, editorView) => {
+        const dom = editorView.dom.ownerDocument.createElement("span");
+        if (!lastFont || !lastFont.mark.eq(mark)) {
+          lastFont = { mark, family: editingFontFamily(mark, editingFonts) };
+        }
+        if (lastFont.family !== null) dom.style.fontFamily = lastFont.family;
+        return { dom };
+      },
+    };
+  };
+  let releaseCommandOwner: (() => void) | undefined;
+  let editorSession: ActiveEditorSession = { type: "unopened" };
+  let canonicalSessionEpoch = 0;
+  let modeOverride: CanonicalSessionMode | null = null;
+  const canonicalMode = (): CanonicalSessionMode =>
+    modeOverride ??
+    (deps.getEditingMode?.() === "suggesting"
+      ? { type: "suggesting", author: deps.getSuggestionAuthor?.() ?? "User" }
+      : { type: "editing" });
+  const syncCanonicalMode = (): void => {
+    if (editorSession.type !== "canonical") return;
+    editorSession.session.setMode(canonicalMode());
+  };
+  const refuse = (reason: string, ground: CanonicalRefusalGround): void => {
+    const message = reason;
+    if (deps.onSessionRefusal) deps.onSessionRefusal(message, ground);
+    else throw new CanonicalSessionRefusalError({ ground, message });
+  };
+  // The committed version the host last saved, or the one the session opened at.
+  let canonicalSaved:
+    { session: CanonicalSession; version: number } | undefined;
+  let offHistoryDrop = (): void => {};
+  // The inline suggestion follows every committed edit of the session.
+  const autocomplete = createAutocompleteSuggestion();
+  let offAutocompleteEdits = (): void => {};
+  const leaveRoom = (): void => {
+    room?.leave();
+    room = undefined;
+  };
+  const seedSession = (document: ReadonlyDocument | null): boolean => {
+    autocomplete.clear();
+    offAutocompleteEdits();
+    offAutocompleteEdits = () => {};
+    leaveRoom();
+    const canonicalRoom = deps.getCanonicalRoom?.();
+    const documentIdentity = deps.getDocumentIdentity();
+    if (
+      editorSession.type === "refused" &&
+      editorSession.documentIdentity === documentIdentity
+    ) {
+      return false;
+    }
+    if (!document) {
+      const reason = "Canonical sessions require a loaded Document.";
+      editorSession = { type: "refused", reason, documentIdentity };
+      refuse(reason, { condition: CANONICAL_CONDITION.notReady });
+      return false;
+    }
+    // A document the editor opened for itself goes to its first session
+    // without a copy; any other, and a second session, take a copy.
+    const result = takeOwnedDocument(document)
+      ? createCanonicalSessionTaking(document, deps.getStyles())
+      : createCanonicalSession(document, deps.getStyles());
+    if (result.isErr()) {
+      editorSession = {
+        type: "refused",
+        reason: result.error.message,
+        documentIdentity,
+      };
+      refuse(result.error.message, result.error.ground);
+      return false;
+    }
+    editorSession = { type: "canonical", session: result.value };
+    canonicalSaved = { session: result.value, version: result.value.version };
+    offHistoryDrop();
+    offHistoryDrop = result.value.onHistoryDrop((drop) =>
+      deps.onCanonicalHistoryDrop?.(drop),
+    );
+    offAutocompleteEdits = result.value.onCommitted((batch) =>
+      autocomplete.noteEdit(classifyAutocompleteEdit(batch)),
+    );
+    canonicalSessionEpoch += 1;
+    modeOverride = null;
+    syncCanonicalMode();
+    if (canonicalRoom !== undefined) {
+      const session = result.value;
+      room = openCanonicalRoomEditor({
+        collaboration: canonicalRoom,
+        session,
+        getState: () => view?.state ?? null,
+        publish: (commit) => publishRemote(session, commit),
+        onEditableChange: () => syncEditable(),
+        onRemoteSelections: (selections) =>
+          deps.onRemoteSelectionsChange(selections),
+      });
+    }
+    return true;
+  };
+  const canonicalState = (session: CanonicalSession) => {
+    const document = readModel(session.document);
+    return PMEditorState.create({
+      doc: session.projection.doc,
+      plugins: [
+        createDocumentNumberingPlugin(document.package.numbering),
+        createNativeSelectionRefreshPlugin(),
+        createNativeNavigationPlugin(),
+        createHiddenEditorLayoutWindowPlugin(),
+        createDocumentStyleContextPlugin(
+          deps.getStyles() ?? document.package.styles,
+        ),
+        new PMPlugin({
+          props: { clipboardTextParser: parseCanonicalClipboardText },
+        }),
+        ...[
+          ...(deps.getExtensionManager()?.getPlugins() ?? []),
+          ...deps.getExternalPlugins(),
+        ].flatMap(({ props }) => clipboardTransformPlugin(props)),
+        // Template scans and the slash trigger need state in the projection.
+        // Other host plugins remain observers and cannot append edits.
+        ...deps.getExternalPlugins().flatMap((plugin) => {
+          if (isTemplatePlugin(plugin)) return [plugin];
+          const { view: observe } = plugin.spec;
+          return observe === undefined ? [] : [new PMPlugin({ view: observe })];
+        }),
+      ],
+    });
+  };
+  /** Publish an edit, then bring the host's derived fields in line with it. */
+  const publishCommit = (
+    commit: CanonicalCommit,
+    reportRefusal: typeof refuse = refuse,
+  ): boolean => {
+    if (!publishCanonical(commit, reportRefusal)) return false;
+    // An undo or redo restores fields as they stood with that document.
+    if (commit.history === "opened" || commit.history === "joined")
+      deriveFields();
+    return true;
+  };
+  const publishCanonical = (
+    commit: CanonicalCommit,
+    reportRefusal: typeof refuse,
+  ): boolean => {
+    if (!view || deps.getReadOnly() || editorSession.type !== "canonical")
+      return false;
+    const session = editorSession.session;
+    const result = publishCanonicalProjection({
+      state: view.state,
+      commit,
+      session,
+    });
+    if (result.isErr()) {
+      reportRefusal(result.error.message, result.error.ground);
+      return false;
+    }
+    const staged = result.value;
+    view.updateState(staged.state);
+    deps.onTransaction({
+      transactions: staged.transactions,
+      newState: staged.state,
+      docChanged: true,
+    });
+    deps.onSelectionChange(staged.state);
+    deps.onCanonicalHistory?.(commit.history);
+    return true;
+  };
+  /** An edit published during a pass asks for another once that pass returns. */
+  let derivation: "idle" | "running" | "requested" = "idle";
+  // Read after a pass, which can set it through a nested publication.
+  const derivationRequested = (): boolean => derivation === "requested";
+  const deriveFields = (): void => {
+    if (derivation !== "idle") {
+      derivation = "requested";
+      return;
+    }
+    // A throwing provider must not leave later edits waiting on this pass.
+    try {
+      do {
+        derivation = "running";
+        deriveFieldsOnce();
+      } while (derivationRequested());
+    } finally {
+      derivation = "idle";
+    }
+  };
+  const deriveFieldsOnce = (): void => {
+    const derived = deps.getDerivedFields?.();
+    if (derived === undefined || !view || editorSession.type !== "canonical")
+      return;
+    const { session } = editorSession;
+    const prepared = session.prepareDerivedUpdate(
+      view.state,
+      derivedFieldOps(readModel(session.document), derived),
+    );
+    if (prepared.isErr()) {
+      if (prepared.error.reason !== "noChange")
+        refuse(prepared.error.message, prepared.error.ground);
+      return;
+    }
+    publishCanonical(prepared.value, refuse);
+  };
+  /** Insert a field in place of the selection. */
+  const insertField: HiddenEditorApi["insertField"] = (field, target) => {
+    if (
+      !view ||
+      isDestroying ||
+      deps.getReadOnly() ||
+      editorSession.type !== "canonical"
+    )
+      return false;
+    const { state } = target?.view ?? view;
+    const { session } = editorSession;
+    if (state.selection instanceof CellSelection) {
+      refuse("A field goes in at a text selection, not over cells.", {
+        condition: CANONICAL_CONDITION.invalidRequest,
+      });
+      return false;
+    }
+    const projection = session.projectStory(target?.story ?? OP_STORIES.MAIN);
+    if (projection.isErr()) {
+      refuse(projection.error.message, projection.error.ground);
+      return false;
+    }
+    const range = canonicalSelectionRange(state);
+    const from = projection.value.addressAt(range.from);
+    if (from.isErr()) {
+      refuse(from.error.message, from.error.ground);
+      return false;
+    }
+    const to = projection.value.addressAt(range.to);
+    if (to.isErr()) {
+      refuse(to.error.message, to.error.ground);
+      return false;
+    }
+    syncCanonicalMode();
+    const prepared = session.prepareIntents(state, {
+      intents: [
+        {
+          type: "replaceFragment",
+          from: from.value,
+          to: to.value,
+          paragraphs: [fieldInsertionParagraph(field)],
+          openStart: 1,
+          openEnd: 1,
+        },
+      ],
+      semantic: "paste",
+    });
+    if (prepared.isErr()) {
+      refuse(prepared.error.message, prepared.error.ground);
+      return false;
+    }
+    return target
+      ? publishStoryCommit(target.view, prepared.value)
+      : publishCommit(prepared.value);
+  };
+  /** Load the field evaluator only for an explicit update. */
+  const updateFields = async (): Promise<boolean> => {
+    if (!view || isDestroying || editorSession.type !== "canonical") {
+      return false;
+    }
+    if (deps.getReadOnly()) {
+      deps.onReadOnlyEditAttempt();
+      return false;
+    }
+    const opened = editorSession;
+    const { session } = opened;
+    const version = session.version;
+    const active = view;
+    const loaded = await Result.tryPromise(
+      () => import("../canonical/updateFields"),
+    );
+    if (active.isDestroyed || view !== active || editorSession !== opened)
+      return false;
+    if (loaded.isErr()) {
+      refuse("The field evaluator could not be loaded.", {
+        condition: CANONICAL_CONDITION.notReady,
+      });
+      return false;
+    }
+    if (session.version !== version) {
+      refuse("The document changed while loading the field evaluator.", {
+        condition: CANONICAL_CONDITION.stale,
+      });
+      return false;
+    }
+    if (deps.getReadOnly()) {
+      deps.onReadOnlyEditAttempt();
+      return false;
+    }
+    const { isFieldUpdateBlocked, updateFieldOps } = loaded.value;
+    const document = readModel(session.document);
+    if (isFieldUpdateBlocked(document)) {
+      refuse("Document protection prevents updating fields.", {
+        condition: CANONICAL_CONDITION.invalidRequest,
+      });
+      return false;
+    }
+    const mode = canonicalMode();
+    const ops = updateFieldOps({
+      document,
+      lease: session.idLease,
+      layout: deps.getLayout?.() ?? null,
+      getParagraphPmStart: (paraId) =>
+        session.projection.paragraph(paraId)?.start,
+      clock: deps.getFieldClock?.() ?? environmentFieldClock(),
+      editingMode: mode.type,
+      author:
+        mode.type === "suggesting"
+          ? mode.author
+          : (deps.getSuggestionAuthor?.() ?? "User"),
+    });
+    if (ops === undefined) {
+      refuse("Not enough revision IDs for the field update.", {
+        condition: CANONICAL_CONDITION.idSpace,
+      });
+      return false;
+    }
+    if (ops.length === 0) return false;
+    syncCanonicalMode();
+    const selection = session.projection.selectionAt(view.state);
+    if (selection.isErr()) {
+      refuse(selection.error.message, selection.error.ground);
+      return false;
+    }
+    const prepared = session.prepareOps(view.state, ops, selection.value);
+    if (prepared.isErr()) {
+      if (prepared.error.reason !== "noChange") {
+        refuse(prepared.error.message, prepared.error.ground);
+      }
+      return false;
+    }
+    return publishCommit(prepared.value);
+  };
+  /**
+   * Show a peer's edit the room sequenced: the same publication as a local
+   * commit, whether or not the editor takes local edits.
+   */
+  const publishRemote = (
+    session: CanonicalSession,
+    commit: CanonicalCommit,
+  ): Result<void, CanonicalSessionError> => {
+    if (
+      !view ||
+      isDestroying ||
+      editorSession.type !== "canonical" ||
+      editorSession.session !== session
+    )
+      return Result.err(
+        new CanonicalSessionError({
+          ground: { condition: CANONICAL_CONDITION.notReady },
+          message: "The editor showing the room is closed.",
+          reason: "refused",
+        }),
+      );
+    const published = publishCanonicalProjection({
+      state: view.state,
+      commit,
+      session,
+    });
+    if (published.isErr()) return Result.err(published.error);
+    const staged = published.value;
+    view.updateState(staged.state);
+    deps.onTransaction({
+      transactions: staged.transactions,
+      newState: staged.state,
+      docChanged: true,
+    });
+    deps.onSelectionChange(staged.state);
+    deps.onCanonicalHistory?.(commit.history);
+    return Result.ok(undefined);
+  };
+
+  const autocompletePositionAt = (position: TextPosition): number | null => {
+    if (!view || isDestroying || editorSession.type !== "canonical")
+      return null;
+    return editorSession.session.projection.positionAt(position).unwrapOr(null);
+  };
+  /** Where the suggestion's anchor shows in the body's editor document. */
+  const autocompleteEditorAnchor = (): number | null => {
+    const current = autocomplete.get();
+    return current.status === "idle"
+      ? null
+      : autocompletePositionAt(current.anchor);
+  };
+  /** The caret as a body text position. */
+  const caretTextPosition = (): TextPosition | null => {
+    if (!view || editorSession.type !== "canonical") return null;
+    const { head } = view.state.selection;
+    return editorSession.session.projection.addressAt(head).unwrapOr(null);
+  };
+  /**
+   * Insert the suggestion, or its next word, at its anchor as the person's
+   * own typing would: one undo step of its own, tracked when suggesting. The
+   * committed insertion consumes the text it inserted from the suggestion.
+   */
+  const acceptAutocomplete = (scope: "all" | "word"): boolean => {
+    const current = autocomplete.get();
+    if (current.status === "idle" || current.text.length === 0) return false;
+    if (
+      !view ||
+      deps.getReadOnly() ||
+      isDestroying ||
+      editorSession.type !== "canonical"
+    )
+      return false;
+    const at = autocompleteEditorAnchor();
+    if (at === null) return false;
+    const text =
+      scope === "word" ? nextAutocompleteWord(current.text) : current.text;
+    syncCanonicalMode();
+    const session = editorSession.session;
+    session.breakUndoGroup();
+    const prepared = session.prepareReplace(view.state, {
+      from: at,
+      to: at,
+      text,
+      semantic: "typing",
+    });
+    if (prepared.isErr()) {
+      if (prepared.error.reason !== "noChange")
+        refuse(prepared.error.message, prepared.error.ground);
+      return false;
+    }
+    const published = publishCommit(prepared.value);
+    session.breakUndoGroup();
+    return published;
+  };
+  let autocompleteRequests = 0;
+  const autocompleteApi: HiddenEditorAutocomplete = {
+    start: (options) => {
+      const anchor = options?.at ?? caretTextPosition();
+      if (anchor === null || !view || editorSession.type !== "canonical")
+        return null;
+      const position = autocompletePositionAt(anchor);
+      if (position === null) return null;
+      const resolved = editorSession.session.projection
+        .addressAt(position)
+        .unwrapOr(null);
+      if (resolved === null) return null;
+      autocompleteRequests += 1;
+      const requestId =
+        options?.requestId ?? `autocomplete-${String(autocompleteRequests)}`;
+      autocomplete.start(resolved, requestId);
+      return requestId;
+    },
+    append: (requestId, delta) => autocomplete.append(requestId, delta),
+    finish: (requestId) => autocomplete.finish(requestId),
+    clear: () => autocomplete.clear(),
+    accept: (scope = "all") => acceptAutocomplete(scope),
+    get: () => autocomplete.get(),
+    canTrigger: () =>
+      view !== null &&
+      caretTextPosition() !== null &&
+      canTriggerAutocomplete(view.state).ok,
+    editorAnchor: autocompleteEditorAnchor,
+    subscribe: (listener) => autocomplete.subscribe(listener),
+  };
+  /** Tab accepts, Mod-ArrowRight accepts a word, Escape dismisses. */
+  const handleAutocompleteKeyDown = (event: KeyboardEvent): boolean => {
+    if (autocomplete.get().status === "idle") return false;
+    const mod = event.metaKey || event.ctrlKey;
+    let handled = false;
+    if (event.key === "Tab" && !event.shiftKey && !mod && !event.altKey)
+      handled = acceptAutocomplete("all");
+    else if (event.key === "ArrowRight" && mod && !event.shiftKey)
+      handled = acceptAutocomplete("word");
+    else if (event.key === "Escape" && !mod && !event.shiftKey) {
+      autocomplete.clear();
+      handled = true;
+    }
+    if (handled) event.preventDefault();
+    return handled;
+  };
+  const editorOwnsHistoryShortcuts = (): boolean =>
+    (deps.getHistoryShortcuts?.() ?? "editor") === "editor";
+  const history = (direction: "undo" | "redo"): boolean => {
+    if (!view || deps.getReadOnly() || editorSession.type !== "canonical")
+      return false;
+    const session = editorSession.session;
+    if (direction === "undo" ? !session.canUndo : !session.canRedo)
+      return false;
+    const prepared =
+      direction === "undo"
+        ? session.prepareUndo(view.state)
+        : session.prepareRedo(view.state);
+    if (prepared.isErr()) {
+      if (prepared.error.reason !== "noChange")
+        refuse(prepared.error.message, prepared.error.ground);
+      return false;
+    }
+    return publishCommit(prepared.value);
+  };
+  const executeCanonicalCommand = (command: Command): boolean | undefined => {
+    if (!view || editorSession.type !== "canonical") return undefined;
+    if (deps.getReadOnly()) return false;
+    if (command === pasteWithoutFormatting)
+      return command(
+        view.state,
+        (transaction) => view?.dispatch(transaction),
+        view,
+      );
+    // The registry's undo and redo step the session's journal, as the keys do.
+    const direction = getCanonicalHistoryDirection(command);
+    if (direction !== undefined) return history(direction);
+    if (editorSession.session.isComposing) {
+      refuse("Composition must finish before formatting.", {
+        condition: CANONICAL_CONDITION.composing,
+      });
+      return false;
+    }
+    const intents = getCanonicalCommandIntents(command, view.state);
+    // A command with no descriptor is a host command: it runs against the
+    // projection, so a selection change applies and a document change meets
+    // the dispatch boundary, which refuses it.
+    if (intents === undefined) return undefined;
+    // A selection change touches no content: the command runs as it is.
+    if (
+      intents.length > 0 &&
+      intents.every((intent) => intent.type === "selection")
+    )
+      return command(
+        view.state,
+        (transaction) => view?.dispatch(transaction),
+        view,
+      );
+    syncCanonicalMode();
+    editorSession.session.breakUndoGroup();
+    const caretFormats =
+      intents.length > 0 &&
+      intents.every(
+        (intent) => intent.type === "formatRun" && intent.from === intent.to,
+      );
+    // A run format picked at a caret strictly inside a word formats the
+    // whole word as one change, from the formatting at the caret; the caret
+    // stays. A highlight is a pen for the text typed next, and an armed
+    // format waiting at the caret keeps arming.
+    const word =
+      caretFormats && view.state.storedMarks === null
+        ? caretWordAt(view.state)
+        : null;
+    const formatsWord =
+      word !== null &&
+      intents.every(
+        (intent) =>
+          intent.type === "formatRun" && !("highlight" in intent.patch),
+      );
+    if (caretFormats && !formatsWord)
+      return command(
+        view.state,
+        (transaction) => {
+          if (view !== null)
+            view.dispatch(
+              view.state.tr.setStoredMarks(transaction.storedMarks),
+            );
+        },
+        view,
+      );
+    // A format from a collapsed caret, such as one that reaches the word
+    // around it, leaves the caret where it was.
+    const executing = view;
+    const caret = executing.state.selection.empty
+      ? executing.state.selection.from
+      : undefined;
+    const prepared = prepareCanonicalCommands(
+      editorSession.session,
+      view.state,
+      formatsWord && word !== null
+        ? intents.map((intent) => ({ ...intent, ...word }))
+        : intents,
+    );
+    if (prepared.isErr()) {
+      if (prepared.error.reason !== "noChange")
+        refuse(prepared.error.message, prepared.error.ground);
+      return false;
+    }
+    const published = publishCommit(prepared.value);
+    // A publication callback may have torn the view down or replaced it.
+    if (
+      !published ||
+      caret === undefined ||
+      view !== executing ||
+      !intents.every((intent) => intent.type === "formatRun")
+    )
+      return published;
+    const after = executing.state.selection;
+    if (!(after.empty && after.from === caret))
+      executing.dispatch(
+        executing.state.tr.setSelection(
+          TextSelection.create(executing.state.doc, caret),
+        ),
+      );
+    return published;
+  };
+  let clipboardDrag:
+    | { type: "idle" }
+    | {
+        type: "dragging";
+        session: CanonicalSession;
+        version: number;
+        selection: PMSelection;
+      } = {
+    type: "idle",
+  };
+  /**
+   * What the editor last wrote to the clipboard, with the document it came
+   * from: a paste whose clipboard carries that copy's token and markup reads
+   * its notes and comments from that document, and any other paste does not.
+   */
+  type ClipboardCopy =
+    | { type: "none" }
+    | {
+        type: "copied";
+        document: Document;
+        /** The copied content, with what its HTML does not carry. */
+        content: CanonicalCopy;
+        /** The story the copy was taken from. */
+        story: OpStory;
+        html: string;
+        token: string;
+        /** The package parts the copied markup names, once they are read. */
+        parts?: ClipboardPackageParts;
+        /** The read of those parts while it runs; a paste waits for it. */
+        reading?: Promise<void>;
+      };
+  let clipboardCopy: ClipboardCopy = { type: "none" };
+  /** What a copy wrote to the clipboard, and the content it wrote. */
+  type WrittenCopy = { content: CanonicalCopy; html: string; token: string };
+  /**
+   * Keep what the editor wrote with the document it came from, and read the
+   * package parts the copied markup names, so a paste into another package
+   * can copy them.
+   */
+  const rememberCopy = (
+    document: Document,
+    { content, html, token }: WrittenCopy,
+    story: OpStory = OP_STORIES.MAIN,
+  ) => {
+    // The text boxes the copy takes along name parts as its content does.
+    const held = new Slice(canonicalCopyContent(content), 0, 0);
+    const copy: Extract<ClipboardCopy, { type: "copied" }> = {
+      type: "copied",
+      document,
+      content,
+      story,
+      html,
+      token,
+    };
+    clipboardCopy = copy;
+    const markup = sliceKeptMarkup(held);
+    const annotationMarkup = sliceAnnotationMarkup(held, document);
+    if (markup.length === 0 && annotationMarkup.size === 0) return;
+    copy.reading = readClipboardPackageParts({
+      document,
+      markup,
+      annotationMarkup,
+      story,
+    })
+      .then(
+        (parts) => {
+          if (parts !== undefined) copy.parts = parts;
+          return undefined;
+        },
+        // An unreadable package leaves the copy without parts to copy.
+        () => undefined,
+      )
+      .then(() => {
+        delete copy.reading;
+        return undefined;
+      });
+  };
+  /**
+   * Write the selection to the clipboard once, under a token minted for this
+   * copy alone, and return what was written.
+   */
+  const writeClipboard = (
+    pmView: EditorView,
+    data: DataTransfer,
+  ): WrittenCopy => {
+    const content = canonicalCopy(pmView.state);
+    const serialized = pmView.serializeForClipboard(content.slice);
+    const html = serialized.dom.innerHTML;
+    const token = crypto.randomUUID();
+    data.setData("text/html", html);
+    data.setData("text/plain", serialized.text);
+    data.setData(INTERNAL_CLIPBOARD_TYPE, token);
+    return { content, html, token };
+  };
+  /**
+   * Cut the selection of the editor showing `story`: the clipboard takes it
+   * first, and the story loses it only once the clipboard holds it.
+   */
+  const cutCanonical = (
+    pmView: EditorView,
+    event: ClipboardEvent,
+    story: OpStory,
+  ): boolean => {
+    event.preventDefault();
+    if (deps.getReadOnly()) {
+      deps.onReadOnlyEditAttempt();
+      return true;
+    }
+    // The host hears of a cut the editor takes, as on the legacy engine.
+    deps.onCut?.();
+    if (editorSession.type !== "canonical" || pmView.state.selection.empty)
+      return true;
+    if (event.clipboardData === null) {
+      refuse("The clipboard cannot receive the cut content.", {
+        condition: CANONICAL_CONDITION.invalidRequest,
+      });
+      return true;
+    }
+    syncCanonicalMode();
+    // Read before the cut deletes it; kept only once the clipboard holds it.
+    const source = readModel(editorSession.session.document);
+    const session = editorSession.session;
+    const { from, to } = pmView.state.selection;
+    const prepared = session.prepareReplace(pmView.state, {
+      from,
+      to,
+      text: "",
+      semantic: "replacement",
+      story,
+    });
+    if (prepared.isErr()) {
+      refuse(prepared.error.message, prepared.error.ground);
+      return true;
+    }
+    const data = event.clipboardData;
+    const copied = Result.try({
+      try: () => writeClipboard(pmView, data),
+      catch: () =>
+        new CanonicalSessionRefusalError({
+          ground: { condition: CANONICAL_CONDITION.invalidRequest },
+          message: "The clipboard could not receive the cut content.",
+        }),
+    });
+    if (copied.isErr()) {
+      refuse(copied.error.message, copied.error.ground);
+      return true;
+    }
+    rememberCopy(source, copied.value, story);
+    if (story === OP_STORIES.MAIN) publishCommit(prepared.value);
+    else publishStoryCommit(pmView, prepared.value);
+    return true;
+  };
+  /** The editor's own copy, when the pasted clipboard is it. */
+  const copiedSource = (event: ClipboardEvent) => {
+    const data = event.clipboardData;
+    if (clipboardCopy.type !== "copied" || data === null) return undefined;
+    // The token binds the paste to the one item this editor wrote; the
+    // markup check refuses an item rewritten around that token.
+    return data.getData(INTERNAL_CLIPBOARD_TYPE) === clipboardCopy.token &&
+      data.getData("text/html").includes(clipboardCopy.html)
+      ? clipboardCopy
+      : undefined;
+  };
+  /** What a prepared paste left out, whether or not it changes anything. */
+  const pasteWarningsOf = (
+    prepared: Result<CanonicalPasteCommit, CanonicalPasteError>,
+  ): readonly CanonicalPasteWarning[] =>
+    prepared.isOk() ? prepared.value.warnings : (prepared.error.warnings ?? []);
+  /**
+   * Publish a prepared paste through `publishPrepared`, and tell the host
+   * what it left out: a paste that left out every piece it held changes
+   * nothing, and still reports each one.
+   */
+  const publishPaste = (
+    prepared: Result<CanonicalPasteCommit, CanonicalPasteError>,
+    publishPrepared: (commit: CanonicalPasteCommit) => boolean,
+  ): boolean => {
+    if (prepared.isErr() && prepared.error.reason !== "noChange") {
+      refuse(prepared.error.message, prepared.error.ground);
+      return false;
+    }
+    const published = prepared.isOk() && publishPrepared(prepared.value);
+    const warnings = pasteWarningsOf(prepared);
+    if ((published || prepared.isErr()) && warnings.length > 0)
+      deps.onCanonicalPasteWarnings?.(warnings);
+    return published;
+  };
+  /**
+   * Paste a clipboard slice into the editor showing `story`, as one
+   * journalled change. A paste of the editor's own copy that needs the
+   * package parts its markup names while they are still being read waits for
+   * them, and pastes once they are in, while the document and the editor
+   * still show what they showed.
+   */
+  const pasteClipboard = (
+    pmView: EditorView,
+    event: ClipboardEvent,
+    slice: Slice,
+    story: OpStory,
+  ): boolean => {
+    if (editorSession.type !== "canonical") return false;
+    const session = editorSession.session;
+    const copy = copiedSource(event);
+    const prepare = () => {
+      syncCanonicalMode();
+      return prepareCanonicalPaste({
+        session,
+        state: pmView.state,
+        slice,
+        story,
+        ...(copy === undefined
+          ? {}
+          : {
+              sourceDocument: copy.document,
+              sourceCopy: copy.content,
+              sourceStory: copy.story,
+              ...(copy.parts === undefined ? {} : { sourceParts: copy.parts }),
+            }),
+      });
+    };
+    const publish = (prepared: ReturnType<typeof prepare>): boolean =>
+      publishPaste(prepared, (commit) =>
+        story === OP_STORIES.MAIN
+          ? publishCommit(commit)
+          : publishStoryCommit(pmView, commit),
+      );
+    const prepared = prepare();
+    const reading = copy?.reading;
+    // A paste that keeps all its markup without the parts pastes now.
+    if (
+      reading === undefined ||
+      (prepared.isErr() && prepared.error.reason !== "noChange") ||
+      pasteWarningsOf(prepared).length === 0
+    ) {
+      publish(prepared);
+      return true;
+    }
+    const version = session.version;
+    const state = pmView.state;
+    void reading.then(() => {
+      if (
+        pmView.isDestroyed ||
+        editorSession.type !== "canonical" ||
+        editorSession.session !== session ||
+        session.version !== version ||
+        pmView.state !== state
+      )
+        refuse(
+          "The document changed while the copied content was being read.",
+          { condition: CANONICAL_CONDITION.stale },
+        );
+      else if (deps.getReadOnly()) deps.onReadOnlyEditAttempt();
+      else publish(prepare());
+      return undefined;
+    });
+    return true;
+  };
+  let lastInputRule:
+    { session: CanonicalSession; version: number; caret: number } | undefined;
+  const canonicalStructuralInput = {
+    command: (name) => {
+      if (!view) return;
+      let command = deps.getExtensionManager()?.getCommand(name)?.();
+      if (command === undefined) {
+        const markName = {
+          toggleBold: "bold",
+          toggleItalic: "italic",
+          toggleUnderline: "underline",
+        } as const;
+        const mark = view.state.schema.marks[markName[name]];
+        if (mark !== undefined) {
+          command =
+            name === "toggleUnderline"
+              ? toggleUnderlineMark(mark)
+              : toggleMarkForAllScripts(
+                  mark,
+                  name === "toggleBold" ? "bold" : "italic",
+                );
+        }
+      }
+      // A host schema without the mark has nothing to toggle.
+      if (command === undefined) {
+        refuse("The formatting command is unavailable.", {
+          condition: CANONICAL_CONDITION.invalidRequest,
+        });
+        return;
+      }
+      const handled = executeCanonicalCommand(command);
+      if (handled === undefined)
+        command(view.state, (transaction) => view?.dispatch(transaction), view);
+    },
+    structure: (type) => {
+      if (!view || deps.getReadOnly() || editorSession.type !== "canonical")
+        return;
+      syncCanonicalMode();
+      if (type === "deleteTable") {
+        const command = deps
+          .getExtensionManager()
+          ?.getCommand("deleteTable")?.();
+        // A host without the table extension has no table command.
+        if (command === undefined)
+          refuse("Deleting the table is unavailable.", {
+            condition: CANONICAL_CONDITION.invalidRequest,
+          });
+        else executeCanonicalCommand(command);
+        return;
+      }
+      const session = editorSession.session;
+      const state = view.state;
+      // Backspace straight after an autoformat rule gives back what was typed.
+      if (
+        type === "joinBackward" &&
+        lastInputRule?.session === session &&
+        lastInputRule.version === session.version &&
+        lastInputRule.caret === state.selection.head
+      ) {
+        lastInputRule = undefined;
+        history("undo");
+        return;
+      }
+      const prepared = prepareCanonicalStructure(
+        session,
+        state,
+        OP_STORIES.MAIN,
+        type,
+      );
+      if (prepared.isErr()) {
+        if (prepared.error.reason !== "noChange")
+          refuse(prepared.error.message, prepared.error.ground);
+        return;
+      }
+      publishCommit(prepared.value);
+    },
+  } satisfies Pick<
+    Parameters<typeof createCanonicalInputBoundary>[0],
+    "command" | "structure"
+  >;
+  const canonicalInputLifecycle = {
+    compositionShown: () => {
+      if (editorSession.type === "canonical")
+        deps.onCanonicalCompositionLayout();
+    },
+    breakUndoGroup: () => {
+      if (editorSession.type === "canonical")
+        editorSession.session.breakUndoGroup();
+    },
+    beginComposition: () => {
+      if (deps.getReadOnly() || editorSession.type !== "canonical")
+        return false;
+      const begun = editorSession.session.beginComposition();
+      if (begun.isErr()) {
+        refuse(begun.error.message, begun.error.ground);
+        return false;
+      }
+      return true;
+    },
+    endComposition: () => {
+      if (editorSession.type !== "canonical") return;
+      editorSession.session.endComposition();
+      deps.onCanonicalCompositionLayout();
+      room?.flush();
+    },
+  };
+  const input = createCanonicalInputBoundary({
+    pastePlainText: (pmView) => {
+      if (deps.getReadOnly()) {
+        deps.onReadOnlyEditAttempt();
+        return;
+      }
+      pasteWithoutFormatting(
+        pmView.state,
+        (transaction) => pmView.dispatch(transaction),
+        pmView,
+      );
+    },
+    cut: (pmView, event) => cutCanonical(pmView, event, OP_STORIES.MAIN),
+    updateFields: () => {
+      void updateFields().catch((error: unknown) => {
+        refuse(
+          error instanceof Error ? error.message : "The field update failed.",
+          { condition: CANONICAL_CONDITION.invalidRequest },
+        );
+      });
+    },
+    ...canonicalInputLifecycle,
+    ...canonicalStructuralInput,
+    replace: (intent) => {
+      if (!view || deps.getReadOnly() || editorSession.type !== "canonical")
+        return;
+      syncCanonicalMode();
+      const session = editorSession.session;
+      const typed = session.prepareReplace(view.state, intent);
+      if (typed.isErr()) {
+        if (typed.error.reason !== "noChange")
+          refuse(typed.error.message, typed.error.ground);
+        return;
+      }
+      if (
+        intent.semantic === "typing" &&
+        intent.text === "/" &&
+        intent.from === intent.to
+      )
+        markTemplateSlashInput(
+          view.state,
+          intent.from,
+          typed.value.transaction,
+        );
+      if (!publishCommit(typed.value) || view === null) return;
+      // The rule the typed text completes is a history step of its own, so
+      // undoing it gives back exactly what was typed.
+      const rule = prepareCanonicalAutoformat(session, view.state, intent);
+      if (rule === undefined) return;
+      if (rule.isErr()) {
+        if (rule.error.reason !== "noChange")
+          refuse(rule.error.message, rule.error.ground);
+        return;
+      }
+      if (publishCommit(rule.value) && view !== null)
+        lastInputRule = {
+          session,
+          version: session.version,
+          caret: view.state.selection.head,
+        };
+    },
+    // Only the undo keys reach these; the host's own undo goes through the API.
+    undo: () => editorOwnsHistoryShortcuts() && history("undo"),
+    redo: () => editorOwnsHistoryShortcuts() && history("redo"),
+    refuse,
+  });
+  let isDestroying = false;
+  // The React adapter requests the view explicitly (first interaction) or
+  // eagerly (collaboration); creation only proceeds once requested.
+  let requested = false;
+  // Track if we've initialized - first render needs to set up state.
+  let isInitialized = false;
+  // Track the document identity to detect truly external changes vs changes
+  // that originated from editing (which get passed back through props).
+  let lastDocumentId: string | null = null;
+  let lastCanonicalRoom: CanonicalRoomCollaboration | null = null;
+
+  const tryCreate = (): void => {
+    if (!requested || view !== null || isDestroying) {
+      return;
+    }
+    const host = deps.getHost();
+    if (!host) {
+      return;
+    }
+    const document = deps.getDocument();
+
+    input.reset();
+    if (!seedSession(document) || editorSession.type !== "canonical") return;
+    const initialState = canonicalState(editorSession.session);
+
+    const editorProps: DirectEditorProps = {
+      state: initialState,
+      attributes: HIDDEN_EDITOR_ATTRIBUTES,
+      // Text the browser draws itself, such as an IME composition, takes the
+      // faces the painter draws the run with.
+      markViews: editingMarkViews(document),
+      editable: () => !deps.getReadOnly() && editorSession.type !== "refused",
+      dispatchTransaction: (transaction: Transaction) => {
+        if (!view || isDestroying) {
+          return;
+        }
+
+        // A host writing its comment list in changes no document content.
+        if (
+          deps.getReadOnly() &&
+          transaction.docChanged &&
+          !isCommentRecordsSync(transaction)
+        ) {
+          deps.onReadOnlyEditAttempt();
+          return;
+        }
+
+        if (editorSession.type !== "canonical") return;
+        if (transaction.docChanged) {
+          if (input.acceptComposition(view, transaction)) return;
+          if (!input.commitNativeProposal(view, transaction)) {
+            input.refuseNativeMutation(view, transaction);
+          }
+          // PM's DOM observer dirties the view before dispatching a native
+          // proposal. Repaint from the committed state even on refusal.
+          view.updateState(view.state);
+          return;
+        }
+        if (transaction.selectionSet && !input.isComposing) {
+          lastInputRule = undefined;
+          editorSession.session.breakUndoGroup();
+        }
+        const applied = view.state.applyTransaction(transaction);
+        const noteIssue = noteReferenceTransactionIssue(transaction);
+        if (noteIssue)
+          deps.onSessionRefusal?.(
+            noteIssue.message,
+            {
+              condition:
+                noteIssue instanceof NoteReferenceReplayDefect
+                  ? CANONICAL_CONDITION.internal
+                  : CANONICAL_CONDITION.invalidRequest,
+            },
+            noteIssue,
+          );
+        if (!applied.state.doc.eq(view.state.doc)) {
+          refuse(
+            unclassifiedMutationMessage(
+              applied.transactions,
+              "A plugin attempted an unclassified canonical document mutation.",
+            ),
+            { condition: CANONICAL_CONDITION.hostTransaction },
+          );
+          return;
+        }
+        const documentEdits = applied.transactions.filter(
+          (appliedTransaction) =>
+            appliedTransaction.docChanged &&
+            !isCommentRecordsSync(appliedTransaction),
+        );
+        retainMarkupViewSource(view.state, applied.state);
+        view.updateState(applied.state);
+
+        const docChanged = documentEdits.length > 0;
+        const selectionChanged = applied.transactions.some(
+          (appliedTransaction) =>
+            appliedTransaction.selectionSet ||
+            (appliedTransaction.docChanged &&
+              !isCommentRecordsSync(appliedTransaction)),
+        );
+
+        // Notify about transaction.
+        deps.onTransaction({
+          transactions: applied.transactions,
+          newState: applied.state,
+          docChanged,
+        });
+
+        // Notify about selection changes.
+        if (selectionChanged) {
+          deps.onSelectionChange(applied.state);
+        }
+      },
+      // Intercept key events before ProseMirror processes them
+      handleKeyDown: (pmView: EditorView, event: KeyboardEvent): boolean => {
+        // Menu navigation must precede Enter's canonical paragraph split.
+        if (
+          !deps.getReadOnly() &&
+          !input.isComposing &&
+          !isCompositionKeyDown(event) &&
+          getTemplateSlashMenu(pmView.state).active
+        ) {
+          const menu = templateSlashMenuKey.get(pmView.state);
+          if (menu?.props.handleKeyDown?.call(menu, pmView, event)) return true;
+        }
+        if (handleAutocompleteKeyDown(event)) return true;
+        if (deps.getReadOnly() && handleReadOnlySelectionKeyDown(pmView, event))
+          return true;
+
+        if (deps.getReadOnly() && isReadOnlyEditKey(event)) {
+          refuseReadOnlyKey(event, () => deps.onReadOnlyEditAttempt());
+          return true;
+        }
+
+        if (
+          editorSession.type === "canonical" &&
+          input.handleKeyDown(pmView, event)
+        )
+          return true;
+        return deps.onKeyDown(pmView, event);
+      },
+      handleTextInput: (pmView, from, to, text) =>
+        editorSession.type === "canonical"
+          ? input.handleTextInput(pmView, from, to, text)
+          : false,
+      handleKeyPress: (pmView, event) =>
+        editorSession.type === "canonical" &&
+        !deps.getReadOnly() &&
+        input.handleKeyPress(pmView, event),
+      handlePaste: (pmView, event, slice) => {
+        if (editorSession.type !== "canonical") return false;
+        if (deps.getReadOnly()) {
+          deps.onReadOnlyEditAttempt();
+          return true;
+        }
+        return pasteClipboard(pmView, event, slice, OP_STORIES.MAIN);
+      },
+      handleDrop: (pmView, event, slice, moved) => {
+        if (editorSession.type !== "canonical") return false;
+        if (deps.getReadOnly()) {
+          deps.onReadOnlyEditAttempt();
+          return true;
+        }
+        const target = pmView.posAtCoords({
+          left: event.clientX,
+          top: event.clientY,
+        })?.pos;
+        if (target === undefined) {
+          refuse("The drop has no document destination.", {
+            condition: CANONICAL_CONDITION.invalidRequest,
+          });
+          return true;
+        }
+        const captured = clipboardDrag;
+        clipboardDrag = { type: "idle" };
+        // A drag this editor took from the document it still shows.
+        const own =
+          captured.type === "dragging" &&
+          captured.session === editorSession.session &&
+          captured.version === editorSession.session.version
+            ? draggedSelection(pmView.dragging, captured.selection)
+            : undefined;
+        if (moved && own === undefined) {
+          refuse("The dragged content changed or has no captured source.", {
+            condition: CANONICAL_CONDITION.stale,
+          });
+          return true;
+        }
+        syncCanonicalMode();
+        const prepared = prepareCanonicalDrop({
+          session: editorSession.session,
+          state: pmView.state,
+          slice,
+          target,
+          ...(own === undefined
+            ? {}
+            : {
+                drag: {
+                  type: moved ? "move" : "copy",
+                  selection: own,
+                  transform: (dragged) => {
+                    // As the view did to the slice it dropped.
+                    let transformed =
+                      pmView.serializeForClipboard(dragged).slice;
+                    pmView.someProp("transformPasted", (transform) => {
+                      transformed = transform(transformed, pmView, false);
+                    });
+                    return transformed;
+                  },
+                },
+              }),
+        });
+        publishPaste(prepared, publishCommit);
+        return true;
+      },
+      handleScrollToSelection: suppressHiddenEditorScrollToSelection,
+      // Prevent focus handling from interfering with visual layer
+      handleDOMEvents: {
+        // Handlers here run before any plugin's, so the key or text input
+        // takes the caret the browser shows before either engine reads it.
+        keydown: (pmView, event) => {
+          if (!input.isComposing && !isCompositionKeyDown(event))
+            adoptNativeSelection(pmView);
+          return editorSession.type === "canonical"
+            ? input.handleDOMEvents.keydown(pmView, event)
+            : false;
+        },
+        focus: () => false,
+        blur: (pmView) =>
+          editorSession.type === "canonical"
+            ? input.handleDOMEvents.blur(pmView)
+            : false,
+        ...createHiddenEditorClipboardHandlers(deps),
+        copy: (pmView, event) => {
+          const data = event.clipboardData;
+          if (
+            editorSession.type !== "canonical" ||
+            data === null ||
+            pmView.state.selection.empty
+          ) {
+            clipboardCopy = { type: "none" };
+            return createHiddenEditorClipboardHandlers(deps).copy();
+          }
+          // The editor writes the copy itself, as it does a cut, and keeps
+          // the markup it wrote with the document it came from.
+          const source = readModel(editorSession.session.document);
+          const written = Result.try(() => writeClipboard(pmView, data));
+          if (written.isErr()) {
+            clipboardCopy = { type: "none" };
+            return createHiddenEditorClipboardHandlers(deps).copy();
+          }
+          event.preventDefault();
+          rememberCopy(source, written.value);
+          deps.onCopy?.();
+          return true;
+        },
+        compositionstart: (pmView) =>
+          editorSession.type === "canonical"
+            ? input.handleDOMEvents.compositionstart(pmView)
+            : false,
+        compositionend: (pmView, event) =>
+          editorSession.type === "canonical"
+            ? input.handleDOMEvents.compositionend(pmView, event)
+            : false,
+        input: (pmView) =>
+          editorSession.type === "canonical"
+            ? input.handleDOMEvents.input(pmView)
+            : false,
+        paste: (pmView, event) => {
+          if (editorSession.type !== "canonical" || deps.getReadOnly())
+            return createHiddenEditorClipboardHandlers(deps).paste(
+              pmView,
+              event,
+            );
+          const refused = input.handleDOMEvents.paste(pmView, event);
+          // The host hears of a paste the editor takes, as on the legacy engine.
+          if (!refused) deps.onPaste?.();
+          return refused;
+        },
+        cut: (pmView, event) =>
+          editorSession.type === "canonical"
+            ? input.handleDOMEvents.cut(pmView, event)
+            : createHiddenEditorClipboardHandlers(deps).cut(pmView, event),
+        beforeinput: (_view, event) => {
+          if (!input.isComposing && !event.isComposing)
+            adoptNativeSelection(_view);
+          if (editorSession.type === "canonical" && !deps.getReadOnly())
+            return input.handleDOMEvents.beforeinput(_view, event);
+          if (!deps.getReadOnly()) {
+            return false;
+          }
+          deps.onReadOnlyEditAttempt();
+          event.preventDefault();
+          return true;
+        },
+        dragstart: (pmView) => {
+          if (editorSession.type === "canonical")
+            clipboardDrag = {
+              type: "dragging",
+              session: editorSession.session,
+              version: editorSession.session.version,
+              selection: pmView.state.selection,
+            };
+          return false;
+        },
+        dragend: () => {
+          clipboardDrag = { type: "idle" };
+          return false;
+        },
+        drop: (_view, event) => {
+          if (editorSession.type === "canonical" && !deps.getReadOnly())
+            return input.handleDOMEvents.drop(_view, event);
+          if (!deps.getReadOnly()) {
+            return false;
+          }
+          deps.onReadOnlyEditAttempt();
+          event.preventDefault();
+          return true;
+        },
+      },
+    };
+
+    const viewStartedAt = performance.now();
+    view = new EditorView(host, editorProps);
+    if (editorSession.type === "canonical")
+      registerClipboardIntentHandler(view, (slice, plain) => {
+        if (!view || editorSession.type !== "canonical") return false;
+        if (deps.getReadOnly()) {
+          deps.onReadOnlyEditAttempt();
+          return false;
+        }
+        syncCanonicalMode();
+        const prepared = prepareCanonicalPaste({
+          session: editorSession.session,
+          state: view.state,
+          slice,
+          plain,
+        });
+        return publishPaste(prepared, publishCommit);
+      });
+    releaseCommandOwner = registerEditorCommandOwner(
+      view,
+      executeCanonicalCommand,
+    );
+    recordHiddenEditorPhase(
+      "mount",
+      "editor-view",
+      performance.now() - viewStartedAt,
+    );
+    syncHiddenEditorAccessibility(view, deps.getReadOnly());
+    isInitialized = true;
+    lastDocumentId = deps.getDocumentIdentity();
+    lastCanonicalRoom = deps.getCanonicalRoom?.() ?? null;
+
+    // Notify that view is ready.
+    deps.onEditorViewReady(view);
+  };
+
+  const ensureView = (): void => {
+    requested = true;
+    tryCreate();
+  };
+
+  // Completes a previously-requested creation once a gate clears (e.g. the
+  // async collaboration modules finish loading); a no-op until requested.
+  const retryViewCreation = (): void => {
+    tryCreate();
+  };
+
+  const isViewRequested = (): boolean => requested;
+
+  const destroyView = (): void => {
+    if (view && !isDestroying) {
+      isDestroying = true;
+      autocomplete.clear();
+      offAutocompleteEdits();
+      offAutocompleteEdits = () => {};
+
+      deps.onEditorViewDestroy();
+      leaveRoom();
+
+      releaseCommandOwner?.();
+      releaseCommandOwner = undefined;
+      view.destroy();
+      view = null;
+      lastFont = undefined;
+      input.reset();
+      isDestroying = false;
+    }
+  };
+
+  // Update state when document changes externally (e.g., loading a new file).
+  // This should NOT run when the document prop changes due to internal edits
+  // being passed back through the parent component's state.
+  const syncExternalDocument = (): void => {
+    if (isDestroying) {
+      return;
+    }
+    if (!view) {
+      // The session is seeded with its view and reads input and composition
+      // from it, so a host gets the view as soon as it syncs a document, not
+      // when something first reads a story. Without a document there is
+      // nothing to seed yet; the sync that brings one creates the view.
+      if (deps.getDocument() !== null) ensureView();
+      return;
+    }
+
+    const document = deps.getDocument();
+    const currentDocId = deps.getDocumentIdentity();
+    const currentCanonicalRoom = deps.getCanonicalRoom?.() ?? null;
+    const roomChanged = currentCanonicalRoom !== lastCanonicalRoom;
+
+    // Skip if this is the same document (likely passed back after internal edit)
+    // Only reset state if:
+    // 1. Not yet initialized (first mount)
+    // 2. Document identity changed (truly external change like loading a new file)
+    // 3. The editor joins, leaves or switches rooms
+    if (isInitialized && currentDocId === lastDocumentId && !roomChanged) {
+      const { state } = view;
+      const external = deps.getExternalPlugins();
+      if (
+        templateDirectivesKey.get(state) !==
+          external.find(templateDirectivesKey.owns) ||
+        templateSlashMenuKey.get(state) !==
+          external.find(templateSlashMenuKey.owns)
+      ) {
+        const plugins = state.plugins.filter(
+          (plugin) => !isTemplatePlugin(plugin),
+        );
+        plugins.push(...external.filter(isTemplatePlugin));
+        view.updateState(state.reconfigure({ plugins }));
+      }
+      return;
+    }
+
+    // Finish the previous input owner before adopting the new session.
+    input.reset();
+    if (!seedSession(document) || editorSession.type !== "canonical") {
+      destroyView();
+      return;
+    }
+
+    // Update tracking state
+    isInitialized = true;
+    lastDocumentId = currentDocId;
+    lastCanonicalRoom = currentCanonicalRoom;
+
+    const newState = canonicalState(editorSession.session);
+    const updateStartedAt = performance.now();
+    view.updateState(newState);
+    recordHiddenEditorPhase(
+      "external-document",
+      "update-state",
+      performance.now() - updateStartedAt,
+    );
+    syncHiddenEditorAccessibility(view, deps.getReadOnly());
+
+    deps.onSelectionChange(newState);
+  };
+
+  const syncEditable = (): void => {
+    if (!view) {
+      return;
+    }
+    const readOnly = deps.getReadOnly();
+    if (view.editable !== !readOnly) {
+      view.setProps({ editable: () => !deps.getReadOnly() });
+    }
+    syncHiddenEditorAccessibility(view, readOnly);
+  };
+
+  /**
+   * Publishes a commit to a secondary story: the body view takes the body
+   * projection the commit carries, and the story's open editor, if one is
+   * open, takes the story projection. With no story editor open, the commit
+   * is staged against the story's projection as it stood before the edit.
+   * Every path that edits a secondary story, editor or API, publishes here.
+   */
+  const publishStoryCommit = (
+    storyView: EditorView | null,
+    commit: CanonicalCommit,
+  ): boolean => {
+    if (!view || editorSession.type !== "canonical") return false;
+    const session = editorSession.session;
+    const bodyTransaction = view.state.tr;
+    if (!bodyTransaction.doc.eq(commit.bodyProjection.doc))
+      bodyTransaction.replaceWith(
+        0,
+        bodyTransaction.doc.content.size,
+        commit.bodyProjection.doc.content,
+      );
+    if (
+      commit.selection.anchor.story === OP_STORIES.MAIN &&
+      commit.selection.head.story === OP_STORIES.MAIN
+    ) {
+      if (
+        !restoreCanonicalSelection({
+          transaction: bodyTransaction,
+          projection: commit.bodyProjection,
+          selection: commit.selection,
+          unavailable: { type: "refuse" },
+        })
+      ) {
+        refuse("The canonical body history selection is unavailable.", {
+          condition: CANONICAL_CONDITION.internal,
+        });
+        return false;
+      }
+    }
+    bodyTransaction.setMeta("addToHistory", false);
+    const bodyStaged = Result.try(() =>
+      view?.state.applyTransaction(bodyTransaction),
+    );
+    if (
+      bodyStaged.isErr() ||
+      !bodyStaged.value ||
+      !bodyStaged.value.transactions.includes(bodyTransaction) ||
+      !bodyStaged.value.state.doc.eq(commit.bodyProjection.doc) ||
+      bodyStaged.value.transactions.some(
+        (transaction) =>
+          transaction !== bodyTransaction && transaction.docChanged,
+      )
+    ) {
+      refuse("A plugin refused or changed the canonical body projection.", {
+        condition: CANONICAL_CONDITION.hostTransaction,
+      });
+      return false;
+    }
+    const staged = publishCanonicalProjection({
+      state:
+        storyView?.state ??
+        PMEditorState.create({
+          schema: view.state.schema,
+          doc: commit.transaction.before,
+        }),
+      commit,
+      session,
+    });
+    if (staged.isErr()) {
+      refuse(staged.error.message, staged.error.ground);
+      return false;
+    }
+    storyView?.updateState(staged.value.state);
+    view.updateState(bodyStaged.value.state);
+    deps.onTransaction({
+      transactions: staged.value.transactions,
+      newState: view.state,
+      docChanged: true,
+    });
+    deps.onSelectionChange(view.state);
+    deps.onCanonicalHistory?.(commit.history);
+    return true;
+  };
+
+  let publicOperations: {
+    session: CanonicalSession;
+    executor: CanonicalPublicOperations;
+  } | null = null;
+  /** The editor last in use for each secondary story, as its editors report it. */
+  const storyViews: { story: OpStory; view: EditorView }[] = [];
+  /** The open editor of `story` showing its committed projection, if any. */
+  const openStoryView = (
+    session: CanonicalSession,
+    story: OpStory,
+  ): EditorView | null => {
+    const entry = storyViews.find((candidate) =>
+      sameStory(candidate.story, story),
+    );
+    if (!entry || entry.view.isDestroyed) return null;
+    const projected = session.projectStory(story);
+    return projected.isOk() && entry.view.state.doc.eq(projected.value.doc)
+      ? entry.view
+      : null;
+  };
+  const getPublicOperations = () => {
+    if (editorSession.type !== "canonical") return null;
+    const session = editorSession.session;
+    if (publicOperations?.session === session) return publicOperations.executor;
+    const executor = new CanonicalPublicOperations({
+      session,
+      // The editor's own history bounds its undo; every batch handle stays.
+      undoLimit: Number.POSITIVE_INFINITY,
+      getState: (story) => {
+        if (!view || deps.getReadOnly() || isDestroying) return null;
+        if (story === OP_STORIES.MAIN) return view.state;
+        // The editor open on the story, so its selection maps through the
+        // batch; with none, the story's projection.
+        const open = openStoryView(session, story);
+        if (open) return open.state;
+        const projected = session.projectStory(story);
+        return projected.isErr()
+          ? null
+          : PMEditorState.create({
+              schema: view.state.schema,
+              doc: projected.value.doc,
+            });
+      },
+      publish: (commit) => {
+        const story = commit.selection.anchor.story;
+        if (story === OP_STORIES.MAIN) return publishCommit(commit);
+        const open = storyViews.find((candidate) =>
+          sameStory(candidate.story, story),
+        )?.view;
+        return publishStoryCommit(
+          open &&
+            !open.isDestroyed &&
+            open.state.doc.eq(commit.transaction.before)
+            ? open
+            : null,
+          commit,
+        );
+      },
+    });
+    publicOperations = { session, executor };
+    return executor;
+  };
+
+  // Highlights read the stories as the editor shows them: a canonical
+  // session's projection of each story, otherwise the body's editor document.
+  const anonymization = createAnonymizationHighlights();
+  const anonymizationSources = (): AnonymizationStorySource[] => {
+    if (editorSession.type !== "canonical") return [];
+    const session = editorSession.session;
+    return documentStories(readModel(session.document)).flatMap((story) => {
+      const projected =
+        story === OP_STORIES.MAIN
+          ? session.projection
+          : session.projectStory(story).unwrapOr(null);
+      if (projected === null) return [];
+      return [
+        {
+          story,
+          doc: projected.doc,
+          addressAt: (position: number) =>
+            projected.addressAt(position).unwrapOr(null),
+        },
+      ];
+    });
+  };
+
+  const api = createHiddenEditorApi({
+    getView: () => view,
+    getDocumentContext: () =>
+      editorSession.type === "refused" ? null : deps.getDocumentContext(),
+    getCanonicalComments: () =>
+      editorSession.type === "canonical"
+        ? editorSession.session.getCommittedComments()
+        : null,
+    getCanonicalCommittedVersion: () =>
+      editorSession.type === "canonical"
+        ? `${canonicalSessionEpoch}:${editorSession.session.version}`
+        : null,
+    isCanonicalSaveCurrent: (version) =>
+      editorSession.type === "canonical" &&
+      !editorSession.session.isComposing &&
+      editorSession.session.version === version,
+    markCanonicalSaved: (version, saved) => {
+      if (editorSession.type !== "canonical") return;
+      const { session } = editorSession;
+      canonicalSaved = { session, version };
+      // A patched package becomes the baseline later saves patch, read from a
+      // copy: the host owns the saved bytes and may hand them on. A full
+      // repack, or a package that does not read back, keeps the previous
+      // baseline, whose untouched bytes the repack replayed.
+      if (saved?.path !== "selective" || !session.beginSaveBaseline(version))
+        return;
+      void parseDocx(saved.buffer.slice(0), { preloadFonts: false }).then(
+        (reopened) => session.completeSaveBaseline(version, reopened),
+        () => false,
+      );
+    },
+    // The session's journal is the one source: any committed version other
+    // than the one last saved (or opened) is a pending change, in any story.
+    hasCanonicalPendingChanges: () => {
+      if (editorSession.type !== "canonical") return null;
+      const { session } = editorSession;
+      return (
+        canonicalSaved?.session !== session ||
+        session.version !== canonicalSaved.version
+      );
+    },
+    captureCanonicalSave: () =>
+      editorSession.type === "canonical"
+        ? editorSession.session.captureSaveSnapshot()
+        : null,
+    getCanonicalDocument: () =>
+      editorSession.type === "canonical"
+        ? editorSession.session.document
+        : null,
+    autocomplete: autocompleteApi,
+    insertField,
+    updateFields,
+    getAnonymizationHighlights: () =>
+      anonymization.read(
+        deps.getAnonymizationTerms?.() ?? NO_ANONYMIZATION_TERMS,
+        anonymizationSources,
+      ),
+    canonicalEditorPositionAt: (position) => {
+      if (editorSession.type !== "canonical") return undefined;
+      // Pending composition text is painted but not yet in the projection.
+      if (editorSession.session.isComposing) return null;
+      const shown = editorSession.session.projection.positionAt(position);
+      return shown.isOk() ? shown.value : null;
+    },
+    setCanonicalMode: (mode) => {
+      if (editorSession.type !== "canonical") return false;
+      modeOverride = mode;
+      syncCanonicalMode();
+      return true;
+    },
+    resolveCanonicalRevisions: (revisionIds, resolution) => {
+      if (!view || deps.getReadOnly() || editorSession.type !== "canonical")
+        return false;
+      const prepared = editorSession.session.prepareResolve(view.state, {
+        revisionIds,
+        resolution,
+      });
+      if (prepared.isErr()) {
+        if (prepared.error.reason !== "noChange")
+          refuse(prepared.error.message, prepared.error.ground);
+        return false;
+      }
+      const published = publishCommit(prepared.value);
+      // The rest resolved; those a lock held stay pending, and the user hears why.
+      if (prepared.value.lockHeld !== undefined)
+        refuse(
+          `Revisions ${prepared.value.lockHeld.join(", ")} stay pending: resolving them changes a locked content control.`,
+          { rule: CANONICAL_RULE.contentControlLock },
+        );
+      return published;
+    },
+    resolveCanonicalSuggestion: (suggestionId, resolution, author) => {
+      if (!view || deps.getReadOnly() || editorSession.type !== "canonical")
+        return false;
+      const prepared = editorSession.session.prepareSuggestion(view.state, {
+        suggestionId,
+        resolution,
+        author,
+        date: new Date().toISOString(),
+      });
+      if (prepared.isErr()) {
+        if (prepared.error.reason !== "noChange")
+          refuse(prepared.error.message, prepared.error.ground);
+        return false;
+      }
+      return publishCommit(prepared.value);
+    },
+    executeCanonicalCommand,
+    getCanonicalHistory: () =>
+      editorSession.type === "canonical"
+        ? {
+            undo: () => history("undo"),
+            redo: () => history("redo"),
+            canUndo: () =>
+              editorSession.type === "canonical" &&
+              editorSession.session.canUndo,
+            canRedo: () =>
+              editorSession.type === "canonical" &&
+              editorSession.session.canRedo,
+          }
+        : null,
+    canonicalOperations: {
+      applyCanonicalSectionProperties: (patch) => {
+        ensureView();
+        const fail = (message: string, ground: CanonicalRefusalGround) => {
+          refuse(message, ground);
+          return { status: "refused", ground, message } as const;
+        };
+        if (editorSession.type !== "canonical")
+          return fail(
+            editorSession.type === "refused"
+              ? editorSession.reason
+              : "The document is not ready for section changes.",
+            { condition: CANONICAL_CONDITION.notReady },
+          );
+        if (!view || deps.getReadOnly() || isDestroying)
+          return fail("The document is not editable.", {
+            condition: CANONICAL_CONDITION.notEditable,
+          });
+        const session = editorSession.session;
+        if (session.isComposing)
+          return fail("Section properties cannot change during composition.", {
+            condition: CANONICAL_CONDITION.composing,
+          });
+        const prepared = session.prepareOperations(view.state, [
+          createCanonicalSectionPropertiesOperation(
+            readModel(session.document),
+            patch,
+          ),
+        ]);
+        if (prepared.isErr())
+          return fail(prepared.error.message, prepared.error.ground);
+        let failure: { message: string; ground: CanonicalRefusalGround } = {
+          message: "The section projection could not publish.",
+          ground: { condition: CANONICAL_CONDITION.notReady },
+        };
+        if (
+          !publishCommit(prepared.value, (message, ground) => {
+            failure = { message, ground: ground ?? failure.ground };
+          })
+        )
+          return fail(failure.message, failure.ground);
+        return { status: "applied", version: session.version };
+      },
+      applyCanonicalComment: (request) => {
+        ensureView();
+        const fail = (
+          message: string,
+          ground: CanonicalRefusalGround,
+          retry: "afterComposition" | "never" = "never",
+        ) => {
+          // A deferral the adapters retry after composition is not a user-facing refusal.
+          if (retry === "never") refuse(message, ground);
+          return { status: "refused", ground, message, retry } as const;
+        };
+        if (editorSession.type !== "canonical")
+          return fail(
+            editorSession.type === "refused"
+              ? editorSession.reason
+              : "The document is not ready for comment changes.",
+            { condition: CANONICAL_CONDITION.notReady },
+          );
+        if (!view || deps.getReadOnly())
+          return fail("The document is not editable.", {
+            condition: CANONICAL_CONDITION.notEditable,
+          });
+        const session = editorSession.session;
+        if (session.isComposing)
+          return fail(
+            "Comments cannot change during composition.",
+            { condition: CANONICAL_CONDITION.composing },
+            "afterComposition",
+          );
+        let command: CanonicalCommentCommand;
+        if (request.type === "create") {
+          const id = freshCommentId(
+            readModel(session.document),
+            session.idLease,
+          );
+          if (id.isErr())
+            return fail("No comment id is free.", {
+              condition: CANONICAL_CONDITION.idSpace,
+            });
+          let anchor: CreateCommentOp["anchor"];
+          switch (request.anchor.kind) {
+            case "selection": {
+              const projection = session.projectStory(request.anchor.story);
+              if (projection.isErr())
+                return fail(projection.error.message, projection.error.ground);
+              // Selected cells end between cells: the comment spans their
+              // text, from the first text inside to the last.
+              const { doc } = projection.value;
+              const textEdge = (position: number, bias: 1 | -1) => {
+                if (position < 0 || position > doc.content.size)
+                  return position;
+                const resolved = doc.resolve(position);
+                if (resolved.parent.isTextblock) return position;
+                const found = PMSelection.findFrom(resolved, bias, true);
+                if (found === null) return position;
+                return bias > 0 ? found.from : found.to;
+              };
+              const collapsed = request.anchor.from === request.anchor.to;
+              const from = projection.value.addressAt(
+                collapsed
+                  ? request.anchor.from
+                  : textEdge(request.anchor.from, 1),
+              );
+              const to = projection.value.addressAt(
+                collapsed ? request.anchor.to : textEdge(request.anchor.to, -1),
+              );
+              if (from.isErr())
+                return fail(from.error.message, from.error.ground);
+              if (to.isErr()) return fail(to.error.message, to.error.ground);
+              anchor =
+                request.anchor.from === request.anchor.to
+                  ? { kind: "point", at: from.value }
+                  : { kind: "range", from: from.value, to: to.value };
+              break;
+            }
+            case "reply":
+              anchor = { kind: "reply", parentId: request.anchor.parentId };
+              break;
+            case "revision":
+              anchor = {
+                kind: "revision",
+                story: request.anchor.story,
+                revisionId: request.anchor.revisionId,
+              };
+              break;
+            default: {
+              const unreachable: never = request.anchor;
+              return unreachable;
+            }
+          }
+          command = {
+            type: "create",
+            anchor,
+            comment: {
+              id: id.value,
+              author: request.author,
+              done: false,
+              date: request.date ?? new Date().toISOString(),
+              content: canonicalCommentBody(
+                readModel(session.document),
+                request.text,
+                session.idLease,
+              ),
+            },
+          };
+        } else command = request;
+        const compiled = compileCanonicalComments({
+          document: readModel(session.document),
+          command,
+          idLease: session.idLease,
+        });
+        if (compiled.isErr())
+          return fail(compiled.error.message, compiled.error.ground);
+        if (compiled.value.ops.length > 0) {
+          const prepared = session.prepareOperations(
+            view.state,
+            compiled.value.ops,
+          );
+          if (prepared.isErr())
+            return fail(prepared.error.message, prepared.error.ground);
+          let failure: { message: string; ground: CanonicalRefusalGround } = {
+            message: "The comment projection could not publish.",
+            ground: { condition: CANONICAL_CONDITION.notReady },
+          };
+          if (
+            !publishCommit(prepared.value, (message, ground) => {
+              failure = { message, ground: ground ?? failure.ground };
+            })
+          )
+            return fail(failure.message, failure.ground);
+        }
+        return {
+          status: "applied",
+          comments: session.getCommittedComments(),
+          ...(compiled.value.commentId === undefined
+            ? {}
+            : { commentId: compiled.value.commentId }),
+        };
+      },
+      applyCanonicalDocumentOperations: (options) => {
+        ensureView();
+        return getPublicOperations()?.apply(options) ?? null;
+      },
+      undoCanonicalDocumentOperations: (handle) =>
+        getPublicOperations()?.undo(handle) ?? null,
+      updateCanonicalInputLifecycle: (action) => {
+        if (editorSession.type !== "canonical") return false;
+        switch (action) {
+          case "beginComposition":
+            return canonicalInputLifecycle.beginComposition();
+          case "endComposition":
+            canonicalInputLifecycle.endComposition();
+            return true;
+          case "breakUndoGroup":
+            canonicalInputLifecycle.breakUndoGroup();
+            return true;
+        }
+      },
+      getCanonicalStorySelection: (story) => {
+        if (editorSession.type !== "canonical" || story === OP_STORIES.MAIN)
+          return null;
+        const session = editorSession.session;
+        const selection = session.storySelection(story);
+        // Only a text selection is restored as text; the editor keeps others.
+        if (selection?.type !== "text") return null;
+        const projection = session.projectStory(story);
+        if (projection.isErr()) return null;
+        const anchor = projection.value.positionAt(selection.anchor);
+        const head = projection.value.positionAt(selection.head);
+        return anchor.isOk() && head.isOk()
+          ? { anchor: anchor.value, head: head.value }
+          : null;
+      },
+      applyCanonicalStoryHistory: ({
+        view: storyView,
+        story,
+        direction,
+        shortcut,
+      }) => {
+        if (shortcut === true && !editorOwnsHistoryShortcuts()) return false;
+        if (story === OP_STORIES.MAIN && storyView === view)
+          return history(direction);
+        if (!view || editorSession.type !== "canonical" || deps.getReadOnly())
+          return false;
+        syncCanonicalMode();
+        const session = editorSession.session;
+        if (direction === "undo" ? !session.canUndo : !session.canRedo)
+          return false;
+        const prepared =
+          direction === "undo"
+            ? session.prepareUndo(storyView.state, story)
+            : session.prepareRedo(storyView.state, story);
+        if (prepared.isErr()) {
+          refuse(prepared.error.message, prepared.error.ground);
+          return false;
+        }
+        return publishStoryCommit(storyView, prepared.value);
+      },
+      applyCanonicalOperations: (ops) => {
+        ensureView();
+        if (!view || editorSession.type !== "canonical" || deps.getReadOnly())
+          return false;
+        const prepared = editorSession.session.prepareOperations(
+          view.state,
+          ops,
+        );
+        if (prepared.isErr()) {
+          refuse(prepared.error.message, prepared.error.ground);
+          return false;
+        }
+        return publishCommit(prepared.value);
+      },
+      // A read: the view a canonical session lives in is requested by
+      // `syncExternalDocument`, never as a side effect of asking for a story.
+      getCanonicalStoryProjection: (story) => {
+        if (
+          editorSession.type !== "canonical" ||
+          editorSession.session.isComposing
+        )
+          return null;
+        const result = editorSession.session.projectStory(story);
+        if (result.isErr()) {
+          refuse(result.error.message, result.error.ground);
+          return null;
+        }
+        return result.value.doc;
+      },
+      noteCanonicalStoryView: ({ story, view: storyView }) => {
+        if (story === OP_STORIES.MAIN) return;
+        const index = storyViews.findIndex((candidate) =>
+          sameStory(candidate.story, story),
+        );
+        if (index >= 0) storyViews.splice(index, 1);
+        storyViews.push({ story, view: storyView });
+        // A stale or composing editor shows no selection the session can hold.
+        if (editorSession.type === "canonical")
+          void editorSession.session.recordStorySelection(
+            storyView.state,
+            story,
+          );
+      },
+      applyCanonicalStoryStructure: ({ view: storyView, story, type }) => {
+        if (!view || editorSession.type !== "canonical" || deps.getReadOnly())
+          return false;
+        syncCanonicalMode();
+        const session = editorSession.session;
+        let prepared;
+        if (type === "deleteTable") {
+          // The table command, run against the story's own selection.
+          const command = deps
+            .getExtensionManager()
+            ?.getCommand("deleteTable")?.();
+          const intents =
+            command === undefined
+              ? undefined
+              : getCanonicalCommandIntents(command, storyView.state);
+          // A host without the table extension has no table command.
+          if (intents === undefined) {
+            refuse("Deleting the table is unavailable.", {
+              condition: CANONICAL_CONDITION.invalidRequest,
+            });
+            return false;
+          }
+          prepared = prepareCanonicalCommands(
+            session,
+            storyView.state,
+            intents,
+            story,
+          );
+        } else
+          prepared = prepareCanonicalStructure(
+            session,
+            storyView.state,
+            story,
+            type,
+          );
+        if (prepared.isErr()) {
+          if (prepared.error.reason !== "noChange")
+            refuse(prepared.error.message, prepared.error.ground);
+          return false;
+        }
+        return publishStoryCommit(storyView, prepared.value);
+      },
+      cutCanonicalStory: ({ view: storyView, story, event }) =>
+        cutCanonical(storyView, event, story),
+      pasteCanonicalStory: ({ view: storyView, story, event, slice }) => {
+        if (!view || editorSession.type !== "canonical") return false;
+        if (deps.getReadOnly()) {
+          deps.onReadOnlyEditAttempt();
+          return true;
+        }
+        return pasteClipboard(storyView, event, slice, story);
+      },
+      replaceCanonicalStoryText: ({ view: storyView, story, intent }) => {
+        if (!view || editorSession.type !== "canonical" || deps.getReadOnly())
+          return false;
+        syncCanonicalMode();
+        const session = editorSession.session;
+        const prepared = session.prepareReplace(storyView.state, {
+          ...intent,
+          story,
+        });
+        if (prepared.isErr()) {
+          refuse(prepared.error.message, prepared.error.ground);
+          return false;
+        }
+        return publishStoryCommit(storyView, prepared.value);
+      },
+    },
+    isDestroying: () => isDestroying,
+    ensureView,
+    isViewRequested,
+  });
+
+  return {
+    ensureView,
+    retryViewCreation,
+    isViewRequested,
+    destroyView,
+    syncExternalDocument,
+    syncEditable,
+    getView: () => view,
+    isInitialized: () => isInitialized,
+    api,
+    readCanonicalDocument: () =>
+      editorSession.type === "canonical"
+        ? editorSession.session.document
+        : null,
+    isCanonicalComposing: () =>
+      editorSession.type === "canonical" && editorSession.session.isComposing,
+    refreshFonts: () => {
+      const markViews = editingMarkViews(deps.getDocument());
+      // A redraw would replace the text a composition is drawing into; runs
+      // drawn after it ends take the new context.
+      if (!view || view.isDestroyed || view.composing) return;
+      // ProseMirror rebuilds its views only when the node views it is given
+      // change, and then redraws the runs whose constructor changed.
+      view.setProps({ nodeViews: {}, markViews });
+    },
+  };
+};

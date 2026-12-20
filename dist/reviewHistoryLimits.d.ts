@@ -1,0 +1,1 @@
+export declare const MAX_REVIEW_HISTORY_ATTRIBUTE_LENGTH = 32768;

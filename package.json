@@ -1,0 +1,248 @@
+{
+  "name": "@stll/folio-core",
+  "version": "0.97.0-omz.1",
+  "description": "Headless DOCX engine: reads .docx into a typed OOXML model, applies every edit as a validated operation, paginates it, and writes .docx back with untouched parts byte for byte.",
+  "keywords": [
+    "document-model",
+    "docx",
+    "headless",
+    "ooxml",
+    "pagination",
+    "prosemirror",
+    "redline",
+    "tracked-changes",
+    "word"
+  ],
+  "homepage": "https://github.com/stella/folio",
+  "bugs": {
+    "url": "https://github.com/stella/folio/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "STLL",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/stella/folio.git",
+    "directory": "packages/core"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/generated/**",
+    "!src/i18n/messages/*.json",
+    "!src/i18n/*.json",
+    "!src/i18n/GLOSSARY-NOTES.md",
+    "!src/**/*.test.*",
+    "!src/**/*.spec.*",
+    "!src/**/__tests__/**",
+    "!src/**/__fixtures__/**",
+    "!src/**/fixtures/**",
+    "!src/**/__snapshots__/**",
+    "skills",
+    "assets",
+    "README.md",
+    "LICENSE",
+    "NOTICE.md",
+    "licenses",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "type": "module",
+  "imports": {
+    "#generated/text_shaper.js": "./dist/generated/text_shaper.js",
+    "#hyphen": "./dist/internal/hyphen.js"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "aot": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./i18n/messages/*": {
+      "aot": "./src/i18n/messages/*.gen.ts",
+      "types": "./dist/i18n/messages/*.gen.d.ts",
+      "import": "./dist/i18n/messages/*.gen.js",
+      "default": "./dist/i18n/messages/*.gen.js"
+    },
+    "./i18n/messages/*.gen": {
+      "aot": "./src/i18n/messages/*.gen.ts",
+      "types": "./dist/i18n/messages/*.gen.d.ts",
+      "import": "./dist/i18n/messages/*.gen.js",
+      "default": "./dist/i18n/messages/*.gen.js"
+    },
+    "./i18n/messages/locales": {
+      "aot": "./src/i18n/messages/locales.ts",
+      "types": "./dist/i18n/messages/locales.d.ts",
+      "import": "./dist/i18n/messages/locales.js",
+      "default": "./dist/i18n/messages/locales.js"
+    },
+    "./i18n/*.json": "./assets/i18n/*.json",
+    "./markdown": {
+      "aot": "./src/markdown/index.ts",
+      "types": "./dist/markdown/index.d.ts",
+      "import": "./dist/markdown/index.js",
+      "default": "./dist/markdown/index.js"
+    },
+    "./server": {
+      "aot": "./src/server.ts",
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js",
+      "default": "./dist/server.js"
+    },
+    "./redline": {
+      "aot": "./src/redline.ts",
+      "types": "./dist/redline.d.ts",
+      "import": "./dist/redline.js",
+      "default": "./dist/redline.js"
+    },
+    "./ai-edits": {
+      "aot": "./src/ai-edits/index.ts",
+      "types": "./dist/ai-edits/index.d.ts",
+      "import": "./dist/ai-edits/index.js",
+      "default": "./dist/ai-edits/index.js"
+    },
+    "./content-controls": {
+      "aot": "./src/content-controls/index.ts",
+      "types": "./dist/content-controls/index.d.ts",
+      "import": "./dist/content-controls/index.js",
+      "default": "./dist/content-controls/index.js"
+    },
+    "./watermark": {
+      "aot": "./src/watermark/index.ts",
+      "types": "./dist/watermark/index.d.ts",
+      "import": "./dist/watermark/index.js",
+      "default": "./dist/watermark/index.js"
+    },
+    "./layout-engine": {
+      "aot": "./src/layout-engine/index.ts",
+      "types": "./dist/layout-engine/index.d.ts",
+      "import": "./dist/layout-engine/index.js",
+      "default": "./dist/layout-engine/index.js"
+    },
+    "./layout-painter": {
+      "aot": "./src/layout-painter/index.ts",
+      "types": "./dist/layout-painter/index.d.ts",
+      "import": "./dist/layout-painter/index.js",
+      "default": "./dist/layout-painter/index.js"
+    },
+    "./layout-bridge/engine/measuring": {
+      "aot": "./src/layout-bridge/engine/measuring/index.ts",
+      "types": "./dist/layout-bridge/engine/measuring/index.d.ts",
+      "import": "./dist/layout-bridge/engine/measuring/index.js",
+      "default": "./dist/layout-bridge/engine/measuring/index.js"
+    },
+    "./prosemirror": {
+      "aot": "./src/prosemirror/index.ts",
+      "types": "./dist/prosemirror/index.d.ts",
+      "import": "./dist/prosemirror/index.js",
+      "default": "./dist/prosemirror/index.js"
+    },
+    "./prosemirror/attrs": {
+      "aot": "./src/prosemirror/attrs/index.ts",
+      "types": "./dist/prosemirror/attrs/index.d.ts",
+      "import": "./dist/prosemirror/attrs/index.js",
+      "default": "./dist/prosemirror/attrs/index.js"
+    },
+    "./prosemirror/conversion": {
+      "aot": "./src/prosemirror/conversion/index.ts",
+      "types": "./dist/prosemirror/conversion/index.d.ts",
+      "import": "./dist/prosemirror/conversion/index.js",
+      "default": "./dist/prosemirror/conversion/index.js"
+    },
+    "./prosemirror/extensions": {
+      "aot": "./src/prosemirror/extensions/index.ts",
+      "types": "./dist/prosemirror/extensions/index.d.ts",
+      "import": "./dist/prosemirror/extensions/index.js",
+      "default": "./dist/prosemirror/extensions/index.js"
+    },
+    "./prosemirror/schema": {
+      "aot": "./src/prosemirror/schema/index.ts",
+      "types": "./dist/prosemirror/schema/index.d.ts",
+      "import": "./dist/prosemirror/schema/index.js",
+      "default": "./dist/prosemirror/schema/index.js"
+    },
+    "./docx": {
+      "aot": "./src/docx/index.ts",
+      "types": "./dist/docx/index.d.ts",
+      "import": "./dist/docx/index.js",
+      "default": "./dist/docx/index.js"
+    },
+    "./docx/document-clone": {
+      "aot": "./src/docx/documentClone.ts",
+      "types": "./dist/docx/documentClone.d.ts",
+      "import": "./dist/docx/documentClone.js",
+      "default": "./dist/docx/documentClone.js"
+    },
+    "./text-shaping": {
+      "aot": "./src/text-shaping.ts",
+      "types": "./dist/text-shaping.d.ts",
+      "import": "./dist/text-shaping.js",
+      "default": "./dist/text-shaping.js"
+    },
+    "./text-shaping/wasm": "./dist/generated/text_shaper_bg.wasm",
+    "./tiff-decoding": {
+      "aot": "./src/tiff-decoding.ts",
+      "types": "./dist/tiff-decoding.d.ts",
+      "import": "./dist/tiff-decoding.js",
+      "default": "./dist/tiff-decoding.js"
+    },
+    "./hyphenation": {
+      "aot": "./src/hyphenation.ts",
+      "types": "./dist/hyphenation.d.ts",
+      "import": "./dist/hyphenation.js",
+      "default": "./dist/hyphenation.js"
+    },
+    "./hyphenation/*.json": "./assets/hyphenation/*.json",
+    "./docx/paragraphPropertySource": null,
+    "./internal/*": null,
+    "./_virtual/*": null,
+    "./generated/*": null,
+    "./*": {
+      "aot": "./src/*.ts",
+      "types": "./dist/*.d.ts",
+      "import": "./dist/*.js",
+      "default": "./dist/*.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "imports": {
+      "#generated/text_shaper.js": "./dist/generated/text_shaper.js",
+      "#hyphen": "./dist/internal/hyphen.js"
+    }
+  },
+  "dependencies": {
+    "@stll/docx-core": "^0.58.0",
+    "@stll/template-conditions": "^0.7.0",
+    "@stll/utf8-boundaries": "0.2.0",
+    "better-result": "3.0.1",
+    "csstype": "^3.2.4",
+    "dompurify": "^3.5.1",
+    "utif2": "^4.1.0",
+    "valibot": "1.6.0"
+  },
+  "peerDependencies": {
+    "prosemirror-commands": "^1.7.2",
+    "prosemirror-dropcursor": "^1.8.4",
+    "prosemirror-gapcursor": "^1.4.1",
+    "prosemirror-history": "^1.5.3",
+    "prosemirror-keymap": "^1.2.3",
+    "prosemirror-model": "^1.25.9",
+    "prosemirror-state": "^1.4.4",
+    "prosemirror-tables": "^1.8.5",
+    "prosemirror-transform": "^1.12.2",
+    "prosemirror-view": "^1.42.6",
+    "y-protocols": "^1.0.6",
+    "yjs": "^13.6.33"
+  },
+  "peerDependenciesMeta": {
+    "y-protocols": {
+      "optional": true
+    },
+    "yjs": {
+      "optional": true
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts"
+}

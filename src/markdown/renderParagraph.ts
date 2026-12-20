@@ -1,0 +1,192 @@
+/**
+ * Render a single paragraph as a block of markdown. Three cases: heading style
+ * → `#`…`######`; list item → indented marker + inline content (Word's exact
+ * marker preserved); plain prose → escaped inline content. Word's `Quote` /
+ * `IntenseQuote` styles become blockquotes. Ported from eigenpal/docx-editor
+ * PR #595.
+ *
+ * A numbered heading keeps its number after the hashes (`## 1. Scope`).
+ *
+ * Which paragraphs those are is `builtInStyles`' decision, not this file's: the
+ * id `Nadpis1` and the id `Heading1` are the same heading, and `ClauseHeading1`
+ * is not one at all.
+ */
+
+import { isQuoteStyle, resolveHeadingLevel } from "../docx/builtInStyles";
+import type { DocxPackage, ListRendering, Paragraph } from "../types/document";
+import { countParagraphList } from "./countParagraphList";
+import {
+  escapeLeadingBlockMarker,
+  inlineBreaksToHtml,
+  protectBreakBlanks,
+} from "./escape";
+import { renderParagraphInline } from "./renderRuns";
+import type { RenderContext } from "./types";
+
+/** Markdown has six heading levels; Word has nine. */
+const MAX_MARKDOWN_HEADING_LEVEL = 6;
+
+/**
+ * Where a paragraph is written. A table cell holds inline content only: GFM
+ * and the HTML a cell falls back to read `## ` or `> ` there as literal text,
+ * so a heading or quote in a cell writes its text as prose does, and the
+ * readers that list the cell's paragraph see the same words.
+ */
+export type ParagraphPlacement = "flow" | "tableCell";
+
+/**
+ * Render a paragraph and return the block text. No surrounding blank line: the
+ * caller joins blocks.
+ */
+export function renderParagraph(
+  ctx: RenderContext,
+  pkg: DocxPackage | undefined,
+  para: Paragraph,
+  placement: ParagraphPlacement,
+): string {
+  return renderParagraphBlock(ctx, pkg, para, placement).markdown;
+}
+
+/** List items declare the boundary needed to preserve their Markdown structure. */
+export type RenderedParagraph =
+  | { type: "paragraph"; markdown: string }
+  | { type: "listItem"; markdown: string; separation: "tight" | "loose" };
+
+/**
+ * Render a paragraph. A list item is a paragraph that shows a marker, which is
+ * when the list counter gives it a label: a numbered heading renders as a
+ * heading, and a level that hides its marker (`w:vanish`) or that its list
+ * does not define as prose, as every other reader reads them.
+ */
+export function renderParagraphBlock(
+  ctx: RenderContext,
+  pkg: DocxPackage | undefined,
+  para: Paragraph,
+  placement: ParagraphPlacement,
+): RenderedParagraph {
+  // Every paragraph advances the list counter, whatever it renders as.
+  const { visibleList, label } = countParagraphList(ctx, pkg, para);
+  const written = renderParagraphInline(ctx, pkg, para.content, para.paraId);
+  // Whether a block shows any text is read before its blanks are encoded.
+  const blank = written.trim().length === 0;
+  const inline = protectBreakBlanks(written);
+  const styleId = para.formatting?.styleId;
+
+  const headingLevel =
+    placement === "flow" ? markdownHeadingLevel(ctx, para) : undefined;
+  if (headingLevel !== undefined) {
+    ctx.listIndentWidths = [];
+    // A numbered heading (`1. Scope`, through its style's `w:numPr` or its
+    // own) keeps its number; a bulleted one its glyph, as a heading has no
+    // Markdown bullet syntax to borrow.
+    if (blank && !label) {
+      // A heading without text or a visible list label carries no text
+      // block; with a label it shows that label, as an empty list item
+      // shows its marker.
+      return { type: "paragraph", markdown: "" };
+    }
+    const hashes = "#".repeat(
+      Math.min(MAX_MARKDOWN_HEADING_LEVEL, headingLevel + 1),
+    );
+    // ATX headings occupy one source line; physical newlines create new blocks.
+    const headingInline = inlineBreaksToHtml(inline);
+    return {
+      markdown: [hashes, label, headingInline]
+        .filter((part) => part !== undefined && part !== "")
+        .join(" "),
+      type: "paragraph",
+    };
+  }
+
+  if (visibleList && label !== undefined) {
+    return renderListItem(ctx, { list: visibleList, label, inline, blank });
+  }
+
+  ctx.listIndentWidths = [];
+
+  if (placement === "flow" && isQuoteStyle(styleId, ctx.builtInStyles)) {
+    return {
+      markdown: inline
+        .split("\n")
+        .map((line) => `> ${line}`)
+        .join("\n"),
+      type: "paragraph",
+    };
+  }
+
+  return { type: "paragraph", markdown: escapeLeadingBlockMarker(inline) };
+}
+
+/** The paragraph's 0-based heading level, as `builtInStyles` classifies it. */
+function markdownHeadingLevel(
+  ctx: RenderContext,
+  para: Paragraph,
+): number | undefined {
+  return resolveHeadingLevel(
+    {
+      outlineLevel: para.formatting?.outlineLevel,
+      styleId: para.formatting?.styleId,
+    },
+    ctx.builtInStyles,
+  );
+}
+
+/**
+ * Only emitted Markdown ancestors contribute columns. OOXML levels may skip
+ * ancestors or resume after prose; inventing those columns creates code blocks.
+ */
+function listIndentWidth(ctx: RenderContext, level: number): number {
+  let width = 0;
+  for (let ancestor = 0; ancestor < level; ancestor++) {
+    width += ctx.listIndentWidths[ancestor] ?? 0;
+  }
+  return width;
+}
+
+/**
+ * A list item line with the label the page shows (`1.`, `a)`, `i.`), counted
+ * in document order across the whole render, list items inside tables and
+ * block SDTs included. A bullet is Markdown's `-`.
+ *
+ * The indent before the marker is not a fixed two spaces: CommonMark keeps a
+ * child nested under its parent only when it starts at or past the column
+ * where the parent item's content begins, which is the width of the parent's
+ * marker plus its one trailing space (`1. ` is 3 columns, `10. ` is 4, `- ` is
+ * 2). `ctx.listIndentWidths` is updated with this item's own marker width so
+ * a following, deeper item can indent correctly under it.
+ */
+type ListItemText = {
+  list: ListRendering;
+  label: string;
+  inline: string;
+  /** Whether the item shows no text, read before its blanks are encoded. */
+  blank: boolean;
+};
+
+function renderListItem(
+  ctx: RenderContext,
+  { list, label, inline, blank }: ListItemText,
+): RenderedParagraph {
+  // Custom Word labels are paragraph text in CommonMark, not nesting parents.
+  const nativeMarker = list.isBullet || /^\d{1,9}[.)]$/u.test(label);
+  if (!nativeMarker) {
+    ctx.listIndentWidths = [];
+    return {
+      type: "paragraph",
+      markdown: escapeLeadingBlockMarker(`${label} ${inline}`).trimEnd(),
+    };
+  }
+  ctx.listIndentWidths.length = list.level;
+  const indent = " ".repeat(listIndentWidth(ctx, list.level));
+  const marker = list.isBullet ? "- " : `${label} `;
+  ctx.listIndentWidths[list.level] = marker.length;
+  const markdown =
+    `${indent}${marker}${escapeLeadingBlockMarker(inline)}`.trimEnd();
+  return {
+    type: "listItem",
+    markdown,
+    // Empty list markers cannot interrupt paragraph text; a nested hyphen
+    // instead becomes a Setext underline. Separate every empty item.
+    separation: blank ? "loose" : "tight",
+  };
+}

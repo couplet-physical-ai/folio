@@ -1,0 +1,520 @@
+/**
+ * Image commands
+ *
+ * Framework-agnostic ProseMirror operations for editing and inserting images,
+ * extracted from the React `useImageHandlers` hook. The pure helpers (wrap-mode
+ * resolution, transform math, position normalization, size constraint) carry no
+ * editor state; the `apply*` operations mutate the node at a known position; and
+ * `insertImageFromFile` reads a file and inserts an image node.
+ *
+ * The adapter keeps only React glue: the dialog open/close state, the file
+ * input, and refocusing the editor after each operation.
+ */
+
+import { Result, TaggedError, type TaggedErrorClass } from "better-result";
+import type { EditorView } from "prosemirror-view";
+
+import { FOLIO_INSERTED_PICTURE_FRAME_LOCKS } from "../../docx/graphicFrameLocks";
+import { wrapPolygonFor } from "../../docx/wrapPolygon";
+import type { ImageTransform } from "../../types/document";
+import {
+  IMAGE_HORIZONTAL_ALIGNMENT_VALUES,
+  IMAGE_HORIZONTAL_RELATIVE_TO_VALUES,
+  IMAGE_VERTICAL_ALIGNMENT_VALUES,
+  IMAGE_VERTICAL_RELATIVE_TO_VALUES,
+} from "../../types/documentEnumValues";
+import { isSafeImageFile } from "../../utils/imageValidation";
+import { sanitizeImageSrc } from "../../utils/sanitizeImageSrc";
+import { expectImageAttrs, mergeImageAttrs } from "../attrs";
+import {
+  authoredTransformAttrs,
+  readAuthoredTransform,
+} from "../authoredTransformAttrs";
+import { editableImageAt } from "../imageCommit";
+import type { ImageAttrs, ImagePositionAttrs } from "../schema/nodes";
+
+// ============================================================================
+// INPUT TYPES (structural mirrors of the adapter's dialog payloads)
+// ============================================================================
+
+export type ImagePositionInput = {
+  horizontal?: {
+    relativeTo?: string;
+    posOffset?: number;
+    align?: string;
+  };
+  vertical?: {
+    relativeTo?: string;
+    posOffset?: number;
+    align?: string;
+  };
+  distTop?: number;
+  distBottom?: number;
+  distLeft?: number;
+  distRight?: number;
+};
+
+export type ImagePropertiesInput = {
+  alt?: string;
+  borderWidth?: number;
+  borderColor?: string;
+  borderStyle?: string;
+};
+
+export type ImageTransformAction = "rotateCW" | "rotateCCW" | "flipH" | "flipV";
+
+// ============================================================================
+// PURE HELPERS
+// ============================================================================
+
+type ResolvedImageWrap = {
+  wrapType: NonNullable<ImageAttrs["wrapType"]>;
+  displayMode: ImageAttrs["displayMode"];
+  cssFloat: ImageAttrs["cssFloat"];
+};
+
+/** Map a toolbar wrap selection to the image's wrapType/displayMode/cssFloat, or null when unknown. */
+export const resolveImageWrap = (
+  wrapType: string,
+): ResolvedImageWrap | null => {
+  switch (wrapType) {
+    case "inline":
+      return { wrapType: "inline", displayMode: "inline", cssFloat: undefined };
+    case "square":
+    case "tight":
+    case "through":
+      return { wrapType, displayMode: "float", cssFloat: "left" };
+    case "topAndBottom":
+      return {
+        wrapType: "topAndBottom",
+        displayMode: "block",
+        cssFloat: undefined,
+      };
+    case "behind":
+    case "inFront":
+      return { wrapType, displayMode: "float", cssFloat: "none" };
+    case "wrapLeft":
+    case "squareRight":
+      return { wrapType: "square", displayMode: "float", cssFloat: "right" };
+    case "wrapRight":
+    case "squareLeft":
+      return { wrapType: "square", displayMode: "float", cssFloat: "left" };
+    default:
+      return null;
+  }
+};
+
+const QUARTER_TURN = 90;
+const FULL_TURN = 360;
+
+/**
+ * The turn `degrees` names, in `[0, 360)`.
+ *
+ * `%` keeps the sign of its left operand in JavaScript, and an authored
+ * rotation may be negative, so a bare remainder answers `-270` where the
+ * drawing is at `90`.
+ */
+const withinOneTurn = (degrees: number): number =>
+  ((degrees % FULL_TURN) + FULL_TURN) % FULL_TURN;
+
+/**
+ * The authored transform after applying a rotate/flip action.
+ *
+ * Every field the action decides is stated: rotating back to zero states zero,
+ * un-flipping states `false`. The editor is saying what the drawing is now, and
+ * leaving the field absent would hand the decision back to the file.
+ */
+export const computeImageTransform = (
+  current: ImageTransform | undefined,
+  action: ImageTransformAction,
+): ImageTransform => {
+  const rotation = current?.rotation ?? 0;
+  switch (action) {
+    case "rotateCW":
+      return { ...current, rotation: withinOneTurn(rotation + QUARTER_TURN) };
+    case "rotateCCW":
+      return { ...current, rotation: withinOneTurn(rotation - QUARTER_TURN) };
+    case "flipH":
+      return { ...current, flipH: current?.flipH !== true };
+    case "flipV":
+      return { ...current, flipV: current?.flipV !== true };
+    default: {
+      const exhaustive: never = action;
+      return exhaustive;
+    }
+  }
+};
+
+const isOneOf = <T extends string>(
+  value: string | undefined,
+  values: readonly T[],
+): value is T =>
+  value !== undefined && values.some((allowed) => allowed === value);
+
+export const normalizeImageHorizontalPosition = (
+  data: ImagePositionInput["horizontal"],
+): ImagePositionAttrs["horizontal"] | undefined => {
+  if (!data) {
+    return undefined;
+  }
+  if (!isOneOf(data.relativeTo, IMAGE_HORIZONTAL_RELATIVE_TO_VALUES)) {
+    return undefined;
+  }
+
+  const align = isOneOf(data.align, IMAGE_HORIZONTAL_ALIGNMENT_VALUES)
+    ? data.align
+    : undefined;
+  return {
+    relativeTo: data.relativeTo,
+    ...(typeof data.posOffset === "number"
+      ? { posOffset: data.posOffset }
+      : {}),
+    ...(align ? { align } : {}),
+  };
+};
+
+export const normalizeImageVerticalPosition = (
+  data: ImagePositionInput["vertical"],
+): ImagePositionAttrs["vertical"] | undefined => {
+  if (!data) {
+    return undefined;
+  }
+  if (!isOneOf(data.relativeTo, IMAGE_VERTICAL_RELATIVE_TO_VALUES)) {
+    return undefined;
+  }
+
+  const align = isOneOf(data.align, IMAGE_VERTICAL_ALIGNMENT_VALUES)
+    ? data.align
+    : undefined;
+  return {
+    relativeTo: data.relativeTo,
+    ...(typeof data.posOffset === "number"
+      ? { posOffset: data.posOffset }
+      : {}),
+    ...(align ? { align } : {}),
+  };
+};
+
+/** Clamp an image's intrinsic size to the page text width, preserving aspect ratio. */
+export const constrainImageSize = (
+  width: number,
+  height: number,
+): { width: number; height: number } => {
+  const maxWidth = 612; // ~6.375 inches
+  if (width <= maxWidth) {
+    return { width, height };
+  }
+
+  const scale = maxWidth / width;
+  return {
+    width: maxWidth,
+    height: Math.max(1, Math.round(height * scale)),
+  };
+};
+
+// ============================================================================
+// VIEW OPERATIONS
+// ============================================================================
+
+/** Change the wrap mode of the image at `pos`. Returns whether it applied. */
+export const applyImageWrapType = (
+  view: EditorView,
+  pos: number,
+  wrapType: string,
+): boolean => {
+  const node = editableImageAt(view, pos);
+  if (!node) {
+    return false;
+  }
+
+  const resolved = resolveImageWrap(wrapType);
+  if (!resolved) {
+    return false;
+  }
+
+  // A tight or through wrap has to state a `wp:wrapPolygon`, so becoming one
+  // mints the rectangle here, once, and the drawing carries it from then on as
+  // a value of its own. Minting it at the save instead would leave the editor
+  // holding a wrap the document does not describe, and would re-mint over an
+  // outline a later edit had given the drawing. A wrap that states no polygon
+  // keeps the one it had, so a trip through another wrap mode does not erase
+  // an authored outline.
+  const authoredPolygon = expectImageAttrs(node).wrapPolygon;
+
+  const tr = view.state.tr.setNodeMarkup(
+    pos,
+    undefined,
+    mergeImageAttrs(node, {
+      wrapType: resolved.wrapType,
+      displayMode: resolved.displayMode,
+      cssFloat: resolved.cssFloat,
+      wrapPolygon:
+        wrapPolygonFor(resolved.wrapType, authoredPolygon) ?? authoredPolygon,
+    }),
+  );
+  view.dispatch(tr.scrollIntoView());
+  return true;
+};
+
+/** Rotate or flip the image at `pos`. Returns whether it applied. */
+export const applyImageTransform = (
+  view: EditorView,
+  pos: number,
+  action: ImageTransformAction,
+): boolean => {
+  const node = editableImageAt(view, pos);
+  if (!node) {
+    return false;
+  }
+
+  const transform = computeImageTransform(
+    readAuthoredTransform(expectImageAttrs(node)),
+    action,
+  );
+
+  const tr = view.state.tr.setNodeMarkup(
+    pos,
+    undefined,
+    mergeImageAttrs(node, authoredTransformAttrs(transform)),
+  );
+  view.dispatch(tr.scrollIntoView());
+  return true;
+};
+
+/** Apply position + text-wrap distances to the image at `pos`. Returns whether it applied. */
+export const applyImagePosition = (
+  view: EditorView,
+  pos: number,
+  data: ImagePositionInput,
+): boolean => {
+  const node = editableImageAt(view, pos);
+  if (!node) {
+    return false;
+  }
+
+  const attrs = expectImageAttrs(node);
+  const horizontal = normalizeImageHorizontalPosition(data.horizontal);
+  const vertical = normalizeImageVerticalPosition(data.vertical);
+  const tr = view.state.tr.setNodeMarkup(
+    pos,
+    undefined,
+    mergeImageAttrs(node, {
+      position:
+        horizontal || vertical
+          ? {
+              ...(horizontal ? { horizontal } : {}),
+              ...(vertical ? { vertical } : {}),
+            }
+          : undefined,
+      distTop: data.distTop ?? attrs.distTop,
+      distBottom: data.distBottom ?? attrs.distBottom,
+      distLeft: data.distLeft ?? attrs.distLeft,
+      distRight: data.distRight ?? attrs.distRight,
+    }),
+  );
+  view.dispatch(tr.scrollIntoView());
+  return true;
+};
+
+/** Apply alt text + border properties to the image at `pos`. Returns whether it applied. */
+export const applyImageProperties = (
+  view: EditorView,
+  pos: number,
+  data: ImagePropertiesInput,
+): boolean => {
+  const node = editableImageAt(view, pos);
+  if (!node) {
+    return false;
+  }
+
+  const tr = view.state.tr.setNodeMarkup(
+    pos,
+    undefined,
+    mergeImageAttrs(node, {
+      alt: data.alt,
+      borderWidth: data.borderWidth,
+      borderColor: data.borderColor,
+      borderStyle: data.borderStyle,
+    }),
+  );
+  view.dispatch(tr.scrollIntoView());
+  return true;
+};
+
+/** Whether a picked image file applied, or why it could not be read. */
+export type ImageFileOutcome = Result<boolean, ImageFileError>;
+
+/**
+ * Read an image file, then insert a constrained inline image node at the
+ * current selection. `onInserted` runs after the image is dispatched. Applies
+ * nothing when the schema has no image node; a file that fails validation or
+ * cannot be read is the error.
+ */
+export const insertImageFromFile = async (
+  view: EditorView,
+  file: File,
+  onInserted: () => void,
+): Promise<ImageFileOutcome> => {
+  const read = await readImageFile(file);
+  if (read.isErr()) {
+    return read;
+  }
+
+  const { src: dataUrl, width, height } = read.value;
+  const constrained = constrainImageSize(width, height);
+  const imageType = view.state.schema.nodes["image"];
+  if (!imageType) {
+    return Result.ok(false);
+  }
+
+  // The insert names the object it creates. The serializer names nothing:
+  // a generated `wp:docPr@name` there would overwrite every authored one.
+  const imageNode = imageType.create({
+    src: dataUrl,
+    docPrName: file.name,
+    alt: file.name,
+    width: constrained.width,
+    height: constrained.height,
+    rId: `rId_img_${Date.now()}`,
+    wrapType: "inline",
+    displayMode: "inline",
+    frameLocks: FOLIO_INSERTED_PICTURE_FRAME_LOCKS,
+  });
+
+  const { from } = view.state.selection;
+  const tr = view.state.tr.insert(from, imageNode);
+  view.dispatch(tr.scrollIntoView());
+  onInserted();
+  return Result.ok(true);
+};
+
+/**
+ * Read an image file, then make it the picture of the image at `pos`, scaled
+ * to fit the box the image had. Applies nothing when the position holds no
+ * image that takes direct edits, before or after the file is read; a file
+ * that fails validation or cannot be read is the error.
+ */
+export const replaceImageFromFile = async (
+  view: EditorView,
+  pos: number,
+  file: File,
+): Promise<ImageFileOutcome> => {
+  if (!editableImageAt(view, pos)) {
+    return Result.ok(false);
+  }
+
+  const read = await readImageFile(file);
+  if (read.isErr()) {
+    return read;
+  }
+  const { src, ...loaded } = read.value;
+  const node = editableImageAt(view, pos);
+  if (!node) {
+    return Result.ok(false);
+  }
+
+  const { width = loaded.width, height = loaded.height } =
+    expectImageAttrs(node);
+  const scale = Math.min(width / loaded.width, height / loaded.height);
+  const tr = view.state.tr.setNodeMarkup(
+    pos,
+    undefined,
+    mergeImageAttrs(node, {
+      src,
+      width: Math.round(loaded.width * scale),
+      height: Math.round(loaded.height * scale),
+      rId: `rId_img_${Date.now()}`,
+    }),
+  );
+  view.dispatch(tr.scrollIntoView());
+  return Result.ok(true);
+};
+
+const ImageFileErrorBase: TaggedErrorClass<"ImageFileError"> =
+  TaggedError("ImageFileError");
+
+/** A picked image file that could not be read or decoded. */
+export class ImageFileError extends ImageFileErrorBase<{
+  message: string;
+  cause?: unknown;
+}> {}
+
+const UNSHOWN_IMAGE_MESSAGE =
+  "The image file is not a picture the editor can show; choose another image file.";
+
+type LoadedImage = { src: string; width: number; height: number };
+
+const unreadableImageFile =
+  (file: File) =>
+  (cause: unknown): ImageFileError =>
+    cause instanceof ImageFileError
+      ? cause
+      : new ImageFileError({
+          message: `The image file "${file.name}" could not be read; pick it again or choose another file.`,
+          cause,
+        });
+
+const readImageFile = async (
+  file: File,
+): Promise<Result<LoadedImage, ImageFileError>> => {
+  const safe = await Result.tryPromise({
+    try: () => isSafeImageFile(file),
+    catch: unreadableImageFile(file),
+  });
+  if (safe.isErr()) return safe;
+  if (!safe.value)
+    return Result.err(new ImageFileError({ message: UNSHOWN_IMAGE_MESSAGE }));
+  return Result.tryPromise({
+    try: async () => {
+      const src = await readFileAsDataUrl(file);
+      return { src, ...(await loadImageDimensions(src)) };
+    },
+    catch: unreadableImageFile(file),
+  });
+};
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => {
+      resolve(typeof reader.result === "string" ? reader.result : "");
+    });
+    reader.addEventListener("error", () => {
+      reject(
+        new ImageFileError({
+          message: `The image file "${file.name}" could not be read; pick it again or choose another file.`,
+          cause: reader.error,
+        }),
+      );
+    });
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageDimensions(
+  src: string,
+): Promise<{ width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    const safeSrc = sanitizeImageSrc(src);
+    if (!safeSrc) {
+      reject(new ImageFileError({ message: UNSHOWN_IMAGE_MESSAGE }));
+      return;
+    }
+    const img = new Image();
+    img.addEventListener("load", () => {
+      resolve({
+        width: img.naturalWidth || 1,
+        height: img.naturalHeight || 1,
+      });
+    });
+    img.addEventListener("error", () => {
+      reject(
+        new ImageFileError({
+          message:
+            "The image file could not be decoded; it may be damaged. Choose another file.",
+        }),
+      );
+    });
+    img.src = safeSrc;
+  });
+}
