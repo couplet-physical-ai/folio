@@ -519,6 +519,10 @@ function authoredEdgeGradient({
   }
   return `linear-gradient(to ${horizontal ? "bottom" : "right"}, ${stops.join(", ")})`;
 }
+function screenBandWidth(el, widthPx) {
+  const ratio = el.ownerDocument?.defaultView?.devicePixelRatio;
+  return ratio !== undefined && ratio > 0 ? Math.max(widthPx, 1 / ratio) : widthPx;
+}
 function applyBorder(el, { side, border, paddingPx = 0 }) {
   const props = BORDER_BOX_SIDES[side];
   if (!border || !paintsCssBorder(border.style)) {
@@ -539,7 +543,8 @@ function applyBorder(el, { side, border, paddingPx = 0 }) {
   el.style.backgroundRepeat = "no-repeat";
   el.style.backgroundImage = prependBackgroundLayer(el.style.backgroundImage, gradient);
   el.style.backgroundPosition = prependBackgroundLayer(el.style.backgroundPosition, side);
-  el.style.backgroundSize = prependBackgroundLayer(el.style.backgroundSize, horizontal ? `100% ${widthPx}px` : `${widthPx}px 100%`);
+  const bandPx = screenBandWidth(el, widthPx);
+  el.style.backgroundSize = prependBackgroundLayer(el.style.backgroundSize, horizontal ? `100% ${bandPx}px` : `${bandPx}px 100%`);
   return 0;
 }
 function renderCellDiagonalBorder({
@@ -993,12 +998,13 @@ function renderTableRow({
         return;
       }
       const ruleEl = doc.createElement("div");
+      const shownWidth = screenBandWidth(ruleEl, strokeWidth);
       ruleEl.className = CELL_CENTERED_SIDE_RULE_CLASS;
       ruleEl.dataset["side"] = side;
       ruleEl.style.position = "absolute";
-      ruleEl.style.left = `${edgeX - strokeWidth / 2}px`;
+      ruleEl.style.left = `${edgeX - shownWidth / 2}px`;
       ruleEl.style.top = `${spacing.top}px`;
-      ruleEl.style.width = `${strokeWidth}px`;
+      ruleEl.style.width = `${shownWidth}px`;
       ruleEl.style.height = `${boxHeight}px`;
       ruleEl.style.boxSizing = "border-box";
       ruleEl.style.pointerEvents = "none";
