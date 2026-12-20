@@ -1680,6 +1680,18 @@ function renderTableRow({
 }
 
 /**
+ * Clips a box's overflow without making it a scroll container. A box with
+ * `overflow: hidden` still scrolls (by script, find in page, or a
+ * descendant's `scrollIntoView`), and a table's edge handles reach 3px past
+ * it, so such a scroll moved every rule and cut the first row's top rule
+ * off. A browser without `overflow: clip` keeps `hidden`.
+ */
+function clipWithoutScrolling(el: HTMLElement): void {
+  el.style.overflow = "hidden";
+  el.style.overflow = "clip";
+}
+
+/**
  * Render a table fragment to DOM
  *
  * @param fragment - The table fragment to render
@@ -1714,7 +1726,11 @@ export function renderTableFragment(
   tableEl.style.width = `${fragment.width}px`;
   tableEl.style.height = `${fragment.height}px`;
   const hasFloatingCellContent = tableHasFloatingCellContent(block);
-  tableEl.style.overflow = hasFloatingCellContent ? "visible" : "hidden";
+  if (hasFloatingCellContent) {
+    tableEl.style.overflow = "visible";
+  } else {
+    clipWithoutScrolling(tableEl);
+  }
 
   // Store metadata
   tableEl.dataset["blockId"] = String(fragment.blockId);
@@ -1845,7 +1861,7 @@ export function renderTableFragment(
     contentClipEl.style.top = `${y}px`;
     contentClipEl.style.width = "100%";
     contentClipEl.style.height = `${Math.max(0, fragment.height - y)}px`;
-    contentClipEl.style.overflow = "hidden";
+    clipWithoutScrolling(contentClipEl);
     tableEl.append(contentClipEl);
     contentParent = contentClipEl;
     y = -topClip;

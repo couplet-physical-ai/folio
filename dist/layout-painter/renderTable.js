@@ -1047,6 +1047,10 @@ function renderTableRow({
   }
   return rowEl;
 }
+function clipWithoutScrolling(el) {
+  el.style.overflow = "hidden";
+  el.style.overflow = "clip";
+}
 function renderTableFragment(fragment, block, measure, context, options = {}) {
   const placed = tableFragmentMeasure({ fragment, block, measure });
   const doc = options.document ?? document;
@@ -1061,7 +1065,11 @@ function renderTableFragment(fragment, block, measure, context, options = {}) {
   tableEl.style.width = `${fragment.width}px`;
   tableEl.style.height = `${fragment.height}px`;
   const hasFloatingCellContent = tableHasFloatingCellContent(block);
-  tableEl.style.overflow = hasFloatingCellContent ? "visible" : "hidden";
+  if (hasFloatingCellContent) {
+    tableEl.style.overflow = "visible";
+  } else {
+    clipWithoutScrolling(tableEl);
+  }
   tableEl.dataset["blockId"] = String(fragment.blockId);
   tableEl.dataset["fromRow"] = String(fragment.fromRow);
   tableEl.dataset["toRow"] = String(fragment.toRow);
@@ -1160,7 +1168,7 @@ function renderTableFragment(fragment, block, measure, context, options = {}) {
     contentClipEl.style.top = `${y}px`;
     contentClipEl.style.width = "100%";
     contentClipEl.style.height = `${Math.max(0, fragment.height - y)}px`;
-    contentClipEl.style.overflow = "hidden";
+    clipWithoutScrolling(contentClipEl);
     tableEl.append(contentClipEl);
     contentParent = contentClipEl;
     y = -topClip;

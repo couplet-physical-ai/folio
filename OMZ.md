@@ -27,10 +27,14 @@ plus the commits on that branch; this package carries those in `packages/core`:
   out under one screen pixel at most offsets and vanished where both edges rounded together (a row's bottom rule at
   fit-width on a phone, the last row's included). The adapter's value is now the fewest whole device pixels that
   cover one screen pixel, `ceil(1 / zoom) / devicePixelRatio` CSS pixels (source commit 09149050d).
+- A table clips its rules without being a scroll container. It clipped with `overflow: hidden`, which still scrolls;
+  its row and edge handles reach 3px past it, so anything that scrolled a cell into view (find in page, a scripted
+  click) scrolled the table: every rule moved and the first row's top rule was cut off. The table and the clip under
+  repeated header rows now use `overflow: clip`, set after `hidden` for browsers without it (source commit 8151abb2c).
 
 Built with `bun run build` (Bun 1.5.0) in `packages/core`. Every file is byte-identical to the 0.97.0 release except
 `dist/canonical/canonicalSession.{js,d.ts}`, `dist/controller/canonicalCollaboration.js`,
 `dist/layout-painter/renderTable.js`, `dist/controller/canonicalInput.{js,d.ts}`,
 `dist/controller/canonicalStructure.d.ts`, `dist/controller/hiddenEditorManager.js`,
 `dist/layout-painter/{index,renderTable}.{js,d.ts}`, `dist/prosemirror/extensions/nodes/TableExtension.{js,d.ts}`, the
-eight changed sources under `src/`, and `package.json` (version `0.97.0-omz.5`, no scripts or dev dependencies). Licence: Apache-2.0, unchanged (LICENSE, NOTICE.md).
+eight changed sources under `src/`, and `package.json` (version `0.97.0-omz.6`, no scripts or dev dependencies). Licence: Apache-2.0, unchanged (LICENSE, NOTICE.md).
