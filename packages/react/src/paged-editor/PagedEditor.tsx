@@ -156,6 +156,7 @@ import type {
 import {
   LayoutPainter,
   releaseDisplayPageResources,
+  tableDevicePixelStyle,
 } from "@stll/folio-core/layout-painter";
 import { findImageElement } from "@stll/folio-core/layout-painter/imageLayout";
 import { PAINTER_PAINTED_EVENT } from "@stll/folio-core/layout-painter/renderPage";
@@ -6695,6 +6696,11 @@ export const PagedEditor: React.ForwardRefExoticComponent<
         return parts.length > 0 ? parts.join(" ") : undefined;
       })(),
       transformOrigin: "top left",
+      // Table rules stay one device pixel wide under the zoom's scale.
+      ...tableDevicePixelStyle(
+        zoom,
+        typeof window === "undefined" ? 1 : window.devicePixelRatio,
+      ),
     };
 
     const handleContainedFocus = useCallback(

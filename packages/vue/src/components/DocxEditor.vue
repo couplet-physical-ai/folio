@@ -562,6 +562,7 @@ import {
   clearAllCaches,
   resetCanvasContext,
 } from "@stll/folio-core/layout-bridge/engine/measuring";
+import { tableDevicePixelStyle } from "@stll/folio-core/layout-painter/renderTable";
 import {
   getEditorReadOnlyReason,
   isTrackChangesMode,
@@ -1605,6 +1606,11 @@ const resolvedCommentIds = computed(() => {
 const pagesContainerStyle = computed(() => ({
   transform: zoom.value === 1 ? undefined : `scale(${zoom.value})`,
   transformOrigin: "top center",
+  // Table rules stay one device pixel wide under the zoom's scale.
+  ...tableDevicePixelStyle(
+    zoom.value,
+    typeof window === "undefined" ? 1 : window.devicePixelRatio,
+  ),
   transition: "transform 0.2s ease",
 }));
 

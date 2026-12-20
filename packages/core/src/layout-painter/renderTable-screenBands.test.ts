@@ -7,7 +7,11 @@ import type {
   TableMeasure,
 } from "../layout-engine/types";
 import { testPageFields } from "./__tests__/testPageFields";
-import { renderTableFragment } from "./renderTable";
+import {
+  renderTableFragment,
+  TABLE_DEVICE_PIXEL_PROPERTY,
+  tableDevicePixelStyle,
+} from "./renderTable";
 import type { RenderContext } from "./renderUtils";
 
 /** An element whose document has a window, or none (`ratio` undefined). */
@@ -115,11 +119,27 @@ const paint = (ratio: number | undefined, grid = false): Painted[] => {
   );
 };
 
+/** Background layers: split on top-level commas, a size holding `max(…, var(…, …))`. */
+const layers = (value: string): string[] => {
+  const found: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (const [index, char] of [...value].entries()) {
+    if (char === "(") depth += 1;
+    else if (char === ")") depth -= 1;
+    else if (char === "," && depth === 0) {
+      found.push(value.slice(start, index));
+      start = index + 1;
+    }
+  }
+  found.push(value.slice(start));
+  return found;
+};
+
 /** Every band size the painter set, across and along its edge. */
 const bands = (painted: Painted[]): string[] =>
   painted.flatMap((element) =>
-    (element.style["backgroundSize"] ?? "")
-      .split(",")
+    layers(element.style["backgroundSize"] ?? "")
       .map((size) => size.trim())
       .filter(Boolean),
   );
@@ -129,36 +149,36 @@ const rules = (painted: Painted[]): Painted[] =>
     element.className.includes("layout-table-cell-centered-side-rule"),
   );
 
-describe("table rules thinner than a device pixel on a screen", () => {
-  test.each([false, true])(
-    "paint a band of one device pixel at 1x, so a snapping engine keeps them (side rules on the grid: %p)",
-    (grid) => {
-      const painted = paint(1, grid);
-      expect(bands(painted).length).toBeGreaterThan(0);
-      for (const band of bands(painted)) {
-        expect(band === "100% 1px" || band === "1px 100%").toBe(true);
-      }
-      expect(rules(painted).length).toBe(grid ? 3 : 0);
-      // Each still centred on its grid line.
-      expect(
-        rules(painted).map((rule) => Number.parseFloat(rule.style["left"] ?? "") + 0.5),
-      ).toEqual(grid ? [0, 100.5, 201] : []);
-      for (const rule of rules(painted)) {
-        expect(rule.style["width"]).toBe("1px");
-      }
-    },
-  );
+/** One device pixel, or the adapter's zoom-aware value when it sets one. */
+const devicePixel = (ratio: number) =>
+  `var(${TABLE_DEVICE_PIXEL_PROPERTY}, ${1 / ratio}px)`;
 
-  test.each([false, true])(
-    "keep their own width where a device pixel is thinner than they are (side rules on the grid: %p)",
-    (grid) => {
-      const painted = paint(2, grid);
-      for (const band of bands(painted)) {
-        expect(band.split(" ")).toContain(`${2 / 3}px`);
-      }
-      expect(rules(painted).length).toBe(grid ? 3 : 0);
-      for (const rule of rules(painted)) {
-        expect(rule.style["width"]).toBe(`${2 / 3}px`);
+describe("table rules thinner than a device pixel on a screen", () => {
+  test.each([1, 2])(
+    "paint at least one device pixel at any zoom at %px",
+    (ratio) => {
+      for (const grid of [false, true]) {
+        const painted = paint(ratio, grid);
+        const shown = `max(${2 / 3}px, ${devicePixel(ratio)})`;
+        expect(bands(painted).length).toBeGreaterThan(0);
+        for (const band of bands(painted)) {
+          expect([`100% ${shown}`, `${shown} 100%`]).toContain(band);
+        }
+        expect(rules(painted).length).toBe(grid ? 3 : 0);
+        for (const rule of rules(painted)) {
+          expect(rule.style["width"]).toBe(shown);
+        }
+        // Each centred on its grid line and kept inside the row, so the
+        // table's clip leaves the outer edges, the last column's right one
+        // included.
+        expect(rules(painted).map((rule) => rule.style["left"])).toEqual(
+          grid
+            ? [0, 100.5, 201].map(
+                (edge) =>
+                  `clamp(0px, calc(${edge}px - ${shown} / 2), calc(201px - ${shown}))`,
+              )
+            : [],
+        );
       }
     },
   );
@@ -170,5 +190,14 @@ describe("table rules thinner than a device pixel on a screen", () => {
     for (const rule of rules(paint(undefined, true))) {
       expect(rule.style["width"]).toBe(`${2 / 3}px`);
     }
+  });
+
+  test("the adapter's style is one device pixel under the zoom's scale", () => {
+    expect(tableDevicePixelStyle(0.5, 2)).toEqual({
+      [TABLE_DEVICE_PIXEL_PROPERTY]: "1px",
+    });
+    expect(tableDevicePixelStyle(0.4, 1)).toEqual({
+      [TABLE_DEVICE_PIXEL_PROPERTY]: "2.5px",
+    });
   });
 });

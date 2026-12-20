@@ -836,17 +836,37 @@ function authoredEdgeGradient({
 }
 
 /**
- * How wide a band shows on a screen: at least one device pixel. WebKit snaps
- * a box and each background tile to whole device pixels, and a band thinner
- * than one comes out empty at some fractional offsets, so at 1x most table
- * rules vanished there. Content placement keeps the edge's own width; an
- * element outside a window (no device pixel ratio) keeps it too.
+ * The custom property an adapter sets on the scaled page viewport to one
+ * device pixel in page units: `1px / (devicePixelRatio × zoom)`. The page is
+ * shrunk with `transform: scale(zoom)`, so at fit-width on a phone (zoom
+ * about 0.45) a band of `1 / devicePixelRatio` page pixels is under half a
+ * device pixel and vanishes; the property keeps it at one at any zoom.
  */
-function screenBandWidth(el: HTMLElement, widthPx: number): number {
+export const TABLE_DEVICE_PIXEL_PROPERTY = "--folio-device-px";
+
+/**
+ * The style an adapter puts on the element it scales by `zoom`, so the table
+ * rules inside stay one device pixel wide on screen.
+ */
+export const tableDevicePixelStyle = (
+  zoom: number,
+  devicePixelRatio: number,
+): Record<typeof TABLE_DEVICE_PIXEL_PROPERTY, string> => {
+  const scale = zoom * devicePixelRatio;
+  return { [TABLE_DEVICE_PIXEL_PROPERTY]: `${scale > 0 ? 1 / scale : 1}px` };
+};
+
+/**
+ * How wide a band shows on a screen, as a CSS length: at least one device
+ * pixel. WebKit snaps a box and each background tile to whole device pixels,
+ * and a band thinner than one comes out empty at some fractional offsets.
+ * Content placement keeps the edge's own width; an element outside a window
+ * (no device pixel ratio) keeps it too.
+ */
+function screenBandWidth(el: HTMLElement, widthPx: number): string {
   const ratio = el.ownerDocument?.defaultView?.devicePixelRatio;
-  return ratio !== undefined && ratio > 0
-    ? Math.max(widthPx, 1 / ratio)
-    : widthPx;
+  if (ratio === undefined || ratio <= 0) return `${widthPx}px`;
+  return `max(${widthPx}px, var(${TABLE_DEVICE_PIXEL_PROPERTY}, ${1 / ratio}px))`;
 }
 
 /**
@@ -885,10 +905,10 @@ function applyBorder(
     el.style.backgroundPosition,
     side,
   );
-  const bandPx = screenBandWidth(el, widthPx);
+  const band = screenBandWidth(el, widthPx);
   el.style.backgroundSize = prependBackgroundLayer(
     el.style.backgroundSize,
-    horizontal ? `100% ${bandPx}px` : `${bandPx}px 100%`,
+    horizontal ? `100% ${band}` : `${band} 100%`,
   );
   return 0;
 }
@@ -1366,6 +1386,8 @@ function renderTableRow({
   bottomBorderOffset = 0,
 }: RenderTableRowOptions): HTMLElement {
   const bordersSeparated = (cellSpacing ?? 0) > 0;
+  // The grid's outer edge, where the last column's right rule sits.
+  const rowWidth = columnWidths.reduce((sum, width) => sum + width, 0);
   const rowEl = doc.createElement("div");
   rowEl.className = TABLE_CLASS_NAMES.row;
 
@@ -1594,13 +1616,16 @@ function renderTableRow({
         return;
       }
       const ruleEl = doc.createElement("div");
-      const shownWidth = screenBandWidth(ruleEl, strokeWidth);
+      const shown = screenBandWidth(ruleEl, strokeWidth);
       ruleEl.className = CELL_CENTERED_SIDE_RULE_CLASS;
       ruleEl.dataset["side"] = side;
       ruleEl.style.position = "absolute";
-      ruleEl.style.left = `${edgeX - shownWidth / 2}px`;
+      // Centred on the grid line, but kept inside the row: the table clips
+      // its overflow, and a rule half outside the outer edge shrank under a
+      // device pixel and vanished (no right edge on the last column).
+      ruleEl.style.left = `clamp(0px, calc(${edgeX}px - ${shown} / 2), calc(${rowWidth}px - ${shown}))`;
       ruleEl.style.top = `${spacing.top}px`;
-      ruleEl.style.width = `${shownWidth}px`;
+      ruleEl.style.width = shown;
       ruleEl.style.height = `${boxHeight}px`;
       ruleEl.style.boxSizing = "border-box";
       ruleEl.style.pointerEvents = "none";
