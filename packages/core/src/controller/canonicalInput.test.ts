@@ -1614,3 +1614,66 @@ describe("typing ProseMirror takes from keypress", () => {
     expect(inputs).toEqual([]);
   });
 });
+
+describe("Tab in a table cell", () => {
+  const tableSchema = new Schema({
+    nodes: {
+      doc: { content: "block+" },
+      paragraph: { content: "text*", group: "block", toDOM: () => ["p", 0] },
+      table: {
+        content: "tableRow+",
+        group: "block",
+        toDOM: () => ["table", 0],
+      },
+      tableRow: { content: "tableCell+", toDOM: () => ["tr", 0] },
+      tableCell: { content: "paragraph+", toDOM: () => ["td", 0] },
+      text: { group: "inline" },
+    },
+  });
+  const press = (init: KeyboardEventInit, inTable: boolean): string[] => {
+    const cell = tableSchema.node("tableCell", null, [
+      tableSchema.node("paragraph", null, [tableSchema.text("a")]),
+    ]);
+    const doc = tableSchema.node("doc", null, [
+      tableSchema.node("table", null, [
+        tableSchema.node("tableRow", null, [cell, cell]),
+      ]),
+      tableSchema.node("paragraph", null, [tableSchema.text("b")]),
+    ]);
+    // Inside the first cell's paragraph, or in the paragraph after the table.
+    const at = inTable ? 4 : doc.content.size - 1;
+    const state = EditorState.create({
+      doc,
+      selection: TextSelection.create(doc, at),
+    });
+    const view = new EditorView(document.createElement("div"), { state });
+    const structures: string[] = [];
+    const boundary = createCanonicalInputBoundary({
+      replace: () => {
+        throw new TypeError("Tab must not author text.");
+      },
+      structure: (intent) => structures.push(intent),
+      undo: () => false,
+      redo: () => false,
+      refuse: (reason) => {
+        throw new TypeError(reason);
+      },
+    });
+    const event = new KeyboardEvent("keydown", { ...init, cancelable: true });
+    expect(boundary.handleKeyDown(view, event)).toBe(true);
+    expect(event.defaultPrevented).toBe(true);
+    view.destroy();
+    return structures;
+  };
+
+  test("moves between cells instead of typing a tab", () => {
+    expect(press({ key: "Tab" }, true)).toEqual(["nextCell"]);
+    expect(press({ key: "Tab", shiftKey: true }, true)).toEqual([
+      "previousCell",
+    ]);
+  });
+
+  test("keeps its paragraph behaviour outside a table", () => {
+    expect(press({ key: "Tab" }, false)).toEqual(["tab"]);
+  });
+});
