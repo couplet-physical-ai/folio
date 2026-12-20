@@ -1,6 +1,6 @@
 {
   "name": "@stll/folio-react",
-  "version": "0.47.0-omz.2",
+  "version": "0.47.0-omz.3",
   "description": "React editor for .docx documents: paginated editing, tracked changes, comments and collaboration in the browser, on the @stll/folio-core engine.",
   "keywords": [
     "document-editor",
@@ -76,7 +76,7 @@
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
-    "@stll/folio-core": "github:couplet-physical-ai/folio#768637cc1cdd129c33d6596477fa82eecf5bb2f3",
+    "@stll/folio-core": "^0.97.0",
     "@stll/folio-fonts": "^0.3.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
