@@ -1222,6 +1222,19 @@ function describeInvalidHighlightMarks(doc: EditorState["doc"]): string {
   return invalidHighlights.join("; ");
 }
 
+/** Placed as `SelectionOverlay` places itself, in which remote carets are drawn. */
+const remoteNameLayerStyles: CSSProperties = {
+  position: "absolute",
+  top: 0,
+  bottom: 0,
+  left: "50%",
+  width: "100vw",
+  transform: "translateX(-50%)",
+  pointerEvents: "none",
+  zIndex: 20,
+  overflow: "visible",
+};
+
 const RemoteSelectionOverlay = ({
   blocks,
   layout,
@@ -1327,17 +1340,21 @@ const RemoteSelectionOverlay = ({
         selectionRects={selectionRects}
       />
       {caretPosition && (
-        <div
-          className="pointer-events-none absolute z-20 rounded-sm px-1 py-0.5 text-[10px] leading-none shadow-sm"
-          data-peer={remoteSelection.peer}
-          style={{
-            backgroundColor: remoteSelection.color,
-            color: "var(--background)",
-            left: caretPosition.x,
-            top: Math.max(0, caretPosition.y - 18),
-          }}
-        >
-          {remoteSelection.name}
+        // The caret's coordinates are the selection overlay's: the name tag
+        // sits in a layer placed as that overlay is, so it lands at the caret.
+        <div style={remoteNameLayerStyles}>
+          <div
+            className="pointer-events-none absolute z-20 rounded-sm px-1 py-0.5 text-[10px] leading-none shadow-sm"
+            data-peer={remoteSelection.peer}
+            style={{
+              backgroundColor: remoteSelection.color,
+              color: "var(--background)",
+              left: caretPosition.x,
+              top: Math.max(0, caretPosition.y - 18),
+            }}
+          >
+            {remoteSelection.name}
+          </div>
         </div>
       )}
     </>
