@@ -44,6 +44,13 @@ const createErrorObserver = () => {
   return { errors, onError: (error: Error) => errors.push(error) };
 };
 
+type CommentsShown = { shown: boolean; openThreads: number };
+
+const recordCommentsShown =
+  (heard: CommentsShown[]) => (comments: CommentsShown) => {
+    heard.push(comments);
+  };
+
 const recordDocumentNotifications =
   (notifications: Document[]) => (next: Document) => {
     notifications.push(next);
@@ -618,7 +625,7 @@ test("a host toolbar shows and hides the comments through the ref and hears what
   const editor = createRef<DocxEditorRef>();
   const messages = getFolioMessages("en");
   const observer = createErrorObserver();
-  const heard: { shown: boolean; openThreads: number }[] = [];
+  const heard: CommentsShown[] = [];
   try {
     await act(async () =>
       root.render(
@@ -630,7 +637,7 @@ test("a host toolbar shows and hides the comments through the ref and hears what
             onError={observer.onError}
             autoOpenReviewSidebar={false}
             showToolbar={false}
-            onCommentsShownChange={(comments) => heard.push(comments)}
+            onCommentsShownChange={recordCommentsShown(heard)}
           />
         </IntlProvider>,
       ),
