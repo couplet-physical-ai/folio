@@ -691,7 +691,8 @@ import {
 import { recordLayoutPhase } from "@stll/folio-core/layout-engine/layoutInstrumentation";
 import {
   LayoutPainter,
-  releaseDisplayPageResources
+  releaseDisplayPageResources,
+  tableDevicePixelStyle
 } from "@stll/folio-core/layout-painter";
 import { findImageElement } from "@stll/folio-core/layout-painter/imageLayout";
 import { PAINTER_PAINTED_EVENT } from "@stll/folio-core/layout-painter/renderPage";
@@ -5862,7 +5863,8 @@ const PagedEditor = forwardRef4(function PagedEditor(props, ref) {
       }
       return parts.length > 0 ? parts.join(" ") : undefined;
     })(),
-    transformOrigin: "top left"
+    transformOrigin: "top left",
+    ...tableDevicePixelStyle(zoom, typeof window === "undefined" ? 1 : window.devicePixelRatio)
   };
   const handleContainedFocus = useCallback8((event) => containedHandler(handleContainerFocus)(event), [handleContainerFocus]);
   const handleContainedContainerMouseDown = useCallback8((event) => containedHandler(handleContainerMouseDown)(event), [handleContainerMouseDown]);
