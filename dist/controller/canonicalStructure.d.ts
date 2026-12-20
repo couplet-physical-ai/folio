@@ -24,7 +24,7 @@ export declare const prepareCanonicalCommands: (session: CanonicalSession, state
  * cleared and the edit happens in the first. A table's deletion is the
  * caller's: it runs the table command.
  */
-export declare const prepareCanonicalStructure: (session: CanonicalSession, state: EditorState, story: OpStory, type: Exclude<CanonicalStructureInput, "deleteTable">) => Result<CanonicalCommit, CanonicalSessionError>;
+export declare const prepareCanonicalStructure: (session: CanonicalSession, state: EditorState, story: OpStory, type: Exclude<CanonicalStructureInput, "deleteTable" | "nextCell" | "previousCell">) => Result<CanonicalCommit, CanonicalSessionError>;
 type CanonicalAutoformatTrigger = {
     from: number;
     to: number;

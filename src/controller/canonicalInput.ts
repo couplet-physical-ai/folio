@@ -146,7 +146,19 @@ export type CanonicalStructureInput =
   | "outdent"
   | "indentParagraphs"
   | "outdentParagraphs"
-  | "deleteTable";
+  | "deleteTable"
+  | "nextCell"
+  | "previousCell";
+
+/** The caret or selection is inside a table cell. */
+const inTableCell = (state: EditorState): boolean => {
+  const { $from } = state.selection;
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    const name = $from.node(depth).type.name;
+    if (name === "tableCell" || name === "tableHeader") return true;
+  }
+  return false;
+};
 
 type CanonicalInputOptions = {
   replace: (input: ReplaceTextInput) => void;
@@ -499,6 +511,12 @@ export const createCanonicalInputBoundary = (
         options.structure !== undefined
       ) {
         event.preventDefault();
+        // In a table Tab moves between cells, as Word does and as the
+        // keymap does; Tab in the last cell adds a row.
+        if (inTableCell(view.state)) {
+          options.structure(event.shiftKey ? "previousCell" : "nextCell");
+          return true;
+        }
         // The keymap reads the same rule, so the two paths agree.
         const action = tabKeyAction(
           view.state,

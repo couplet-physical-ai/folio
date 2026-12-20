@@ -70,6 +70,15 @@ var CANONICAL_COMPOSITION_INPUT_TYPES = [
   "deleteCompositionText",
   "deleteByComposition"
 ];
+var inTableCell = (state) => {
+  const { $from } = state.selection;
+  for (let depth = $from.depth;depth > 0; depth -= 1) {
+    const name = $from.node(depth).type.name;
+    if (name === "tableCell" || name === "tableHeader")
+      return true;
+  }
+  return false;
+};
 var placeCompositionCaret = (view) => {
   const native = view.dom.ownerDocument.getSelection();
   const caret = textCaretOf(view);
@@ -285,6 +294,10 @@ var createCanonicalInputBoundary = (options) => {
       }
       if (event.key === "Tab" && !modifier && !event.altKey && options.structure !== undefined) {
         event.preventDefault();
+        if (inTableCell(view.state)) {
+          options.structure(event.shiftKey ? "previousCell" : "nextCell");
+          return true;
+        }
         const action = tabKeyAction(view.state, event.shiftKey ? "decrease" : "increase");
         if (action.kind === "list")
           options.structure(event.shiftKey ? "outdent" : "indent");

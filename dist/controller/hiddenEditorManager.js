@@ -73,6 +73,7 @@ import {
   toggleMarkForAllScripts,
   toggleUnderlineMark
 } from "../prosemirror/extensions/marks/markUtils.js";
+import { goToNextCell, goToPrevCell } from "../prosemirror/extensions/nodes/TableExtension.js";
 import { REVISION_MARK_NAMES } from "../prosemirror/keptRangeBoundaries.js";
 import {
   adoptNativeSelection,
@@ -924,6 +925,23 @@ var createHiddenEditorManager = (hostDeps) => {
           executeCanonicalCommand(command);
         return;
       }
+      if (type === "nextCell" || type === "previousCell") {
+        const bodyView = view;
+        const dispatch = (transaction) => bodyView.dispatch(transaction);
+        const move = type === "nextCell" ? goToNextCell() : goToPrevCell();
+        if (move(bodyView.state, dispatch) || type === "previousCell")
+          return;
+        const addRow = deps.getExtensionManager()?.getCommand("addRowBelow")?.();
+        if (addRow === undefined) {
+          refuse("Adding a table row is unavailable.", {
+            condition: CANONICAL_CONDITION.invalidRequest
+          });
+          return;
+        }
+        if (executeCanonicalCommand(addRow) === true)
+          goToNextCell()(bodyView.state, dispatch);
+        return;
+      }
       const session = editorSession.session;
       const state = view.state;
       if (type === "joinBackward" && lastInputRule?.session === session && lastInputRule.version === session.version && lastInputRule.caret === state.selection.head) {
@@ -1766,6 +1784,32 @@ var createHiddenEditorManager = (hostDeps) => {
           return false;
         syncCanonicalMode();
         const session = editorSession.session;
+        if (type === "nextCell" || type === "previousCell") {
+          const dispatch = (transaction) => storyView.dispatch(transaction);
+          const move = type === "nextCell" ? goToNextCell() : goToPrevCell();
+          if (move(storyView.state, dispatch))
+            return true;
+          if (type === "previousCell")
+            return false;
+          const addRow = deps.getExtensionManager()?.getCommand("addRowBelow")?.();
+          const rowIntents = addRow === undefined ? undefined : getCanonicalCommandIntents(addRow, storyView.state);
+          if (rowIntents === undefined) {
+            refuse("Adding a table row is unavailable.", {
+              condition: CANONICAL_CONDITION.invalidRequest
+            });
+            return false;
+          }
+          const added = prepareCanonicalCommands(session, storyView.state, rowIntents, story);
+          if (added.isErr()) {
+            if (added.error.reason !== "noChange")
+              refuse(added.error.message, added.error.ground);
+            return false;
+          }
+          if (!publishStoryCommit(storyView, added.value))
+            return false;
+          goToNextCell()(storyView.state, dispatch);
+          return true;
+        }
         let prepared;
         if (type === "deleteTable") {
           const command = deps.getExtensionManager()?.getCommand("deleteTable")?.();

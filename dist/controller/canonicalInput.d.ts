@@ -22,7 +22,7 @@ type ReplaceTextInput = {
     compositionPhase?: never;
 });
 /** A paragraph structure edit a key asks for. */
-export type CanonicalStructureInput = "split" | "joinBackward" | "joinForward" | "lineBreak" | "pageBreak" | "tab" | "indent" | "outdent" | "indentParagraphs" | "outdentParagraphs" | "deleteTable";
+export type CanonicalStructureInput = "split" | "joinBackward" | "joinForward" | "lineBreak" | "pageBreak" | "tab" | "indent" | "outdent" | "indentParagraphs" | "outdentParagraphs" | "deleteTable" | "nextCell" | "previousCell";
 type CanonicalInputOptions = {
     replace: (input: ReplaceTextInput) => void;
     structure?: (type: CanonicalStructureInput) => void;

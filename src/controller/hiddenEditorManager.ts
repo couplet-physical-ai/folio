@@ -106,6 +106,10 @@ import type { HistoryShortcutOwner } from "../prosemirror/extensions/core/histor
 import type { ExtensionManager } from "../prosemirror/extensions/ExtensionManager";
 import { ensureBaseDirectionInState } from "../prosemirror/extensions/features/AutoBidiDetectionExtension";
 import {
+  goToNextCell,
+  goToPrevCell,
+} from "../prosemirror/extensions/nodes/TableExtension";
+import {
   toggleMarkForAllScripts,
   toggleUnderlineMark,
 } from "../prosemirror/extensions/marks/markUtils";
@@ -1453,6 +1457,26 @@ export const createHiddenEditorManager = (
         else executeCanonicalCommand(command);
         return;
       }
+      if (type === "nextCell" || type === "previousCell") {
+        const bodyView = view;
+        const dispatch = (transaction: Transaction) =>
+          bodyView.dispatch(transaction);
+        const move = type === "nextCell" ? goToNextCell() : goToPrevCell();
+        if (move(bodyView.state, dispatch) || type === "previousCell") return;
+        // Tab in the last cell adds a row and moves into it, as Word does.
+        const addRow = deps
+          .getExtensionManager()
+          ?.getCommand("addRowBelow")?.();
+        if (addRow === undefined) {
+          refuse("Adding a table row is unavailable.", {
+            condition: CANONICAL_CONDITION.invalidRequest,
+          });
+          return;
+        }
+        if (executeCanonicalCommand(addRow) === true)
+          goToNextCell()(bodyView.state, dispatch);
+        return;
+      }
       const session = editorSession.session;
       const state = view.state;
       // Backspace straight after an autoformat rule gives back what was typed.
@@ -2625,6 +2649,41 @@ export const createHiddenEditorManager = (
           return false;
         syncCanonicalMode();
         const session = editorSession.session;
+        if (type === "nextCell" || type === "previousCell") {
+          const dispatch = (transaction: Transaction) =>
+            storyView.dispatch(transaction);
+          const move = type === "nextCell" ? goToNextCell() : goToPrevCell();
+          if (move(storyView.state, dispatch)) return true;
+          if (type === "previousCell") return false;
+          // Tab in the last cell adds a row and moves into it, as Word does.
+          const addRow = deps
+            .getExtensionManager()
+            ?.getCommand("addRowBelow")?.();
+          const rowIntents =
+            addRow === undefined
+              ? undefined
+              : getCanonicalCommandIntents(addRow, storyView.state);
+          if (rowIntents === undefined) {
+            refuse("Adding a table row is unavailable.", {
+              condition: CANONICAL_CONDITION.invalidRequest,
+            });
+            return false;
+          }
+          const added = prepareCanonicalCommands(
+            session,
+            storyView.state,
+            rowIntents,
+            story,
+          );
+          if (added.isErr()) {
+            if (added.error.reason !== "noChange")
+              refuse(added.error.message, added.error.ground);
+            return false;
+          }
+          if (!publishStoryCommit(storyView, added.value)) return false;
+          goToNextCell()(storyView.state, dispatch);
+          return true;
+        }
         let prepared;
         if (type === "deleteTable") {
           // The table command, run against the story's own selection.
