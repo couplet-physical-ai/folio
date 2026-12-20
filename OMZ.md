@@ -2,7 +2,7 @@
 
 This branch holds the built package, made from branch `omz/folio-0.47.0` of this repository, which is the upstream
 commit `81974c122` ("chore: version packages", the release of @stll/folio-core 0.97.0 and @stll/folio-react 0.47.0)
-plus the commits on that branch; this package carries the three in `packages/core`:
+plus the commits on that branch; this package carries those in `packages/core`:
 
 - A room's copies stay equal through list edits and their undo. The session normalizes list rendering after a batch's
   operations (the indentation a numbering level lays out) while the room's sequencer and its clients apply the
@@ -22,10 +22,15 @@ plus the commits on that branch; this package carries the three in `packages/cor
   (`--folio-device-px`, set by the adapter on the viewport it scales to `1px / (devicePixelRatio × zoom)`), so the
   rules survive fit-width on a phone; a side rule on the grid's outer edge stays inside the table, whose clip removed
   the last column's right rule (source commit 193cd13de).
+- Table rules survive the engine's pixel snapping at any zoom. WebKit snaps a box and each background tile to whole
+  device pixels of the unscaled page before the zoom's scale, so a floor of `1px / (devicePixelRatio × zoom)` came
+  out under one screen pixel at most offsets and vanished where both edges rounded together (a row's bottom rule at
+  fit-width on a phone, the last row's included). The adapter's value is now the fewest whole device pixels that
+  cover one screen pixel, `ceil(1 / zoom) / devicePixelRatio` CSS pixels (source commit 09149050d).
 
 Built with `bun run build` (Bun 1.5.0) in `packages/core`. Every file is byte-identical to the 0.97.0 release except
 `dist/canonical/canonicalSession.{js,d.ts}`, `dist/controller/canonicalCollaboration.js`,
 `dist/layout-painter/renderTable.js`, `dist/controller/canonicalInput.{js,d.ts}`,
 `dist/controller/canonicalStructure.d.ts`, `dist/controller/hiddenEditorManager.js`,
 `dist/layout-painter/{index,renderTable}.{js,d.ts}`, `dist/prosemirror/extensions/nodes/TableExtension.{js,d.ts}`, the
-eight changed sources under `src/`, and `package.json` (version `0.97.0-omz.4`, no scripts or dev dependencies). Licence: Apache-2.0, unchanged (LICENSE, NOTICE.md).
+eight changed sources under `src/`, and `package.json` (version `0.97.0-omz.5`, no scripts or dev dependencies). Licence: Apache-2.0, unchanged (LICENSE, NOTICE.md).

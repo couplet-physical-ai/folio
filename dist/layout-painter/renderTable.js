@@ -521,8 +521,9 @@ function authoredEdgeGradient({
 }
 var TABLE_DEVICE_PIXEL_PROPERTY = "--folio-device-px";
 var tableDevicePixelStyle = (zoom, devicePixelRatio) => {
-  const scale = zoom * devicePixelRatio;
-  return { [TABLE_DEVICE_PIXEL_PROPERTY]: `${scale > 0 ? 1 / scale : 1}px` };
+  const ratio = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
+  const units = Number.isFinite(zoom) && zoom > 0 ? Math.max(1, Math.ceil(1 / zoom - 1e-9)) : 1;
+  return { [TABLE_DEVICE_PIXEL_PROPERTY]: `${units / ratio}px` };
 };
 function screenBandWidth(el, widthPx) {
   const ratio = el.ownerDocument?.defaultView?.devicePixelRatio;

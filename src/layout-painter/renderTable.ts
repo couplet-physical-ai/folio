@@ -836,24 +836,42 @@ function authoredEdgeGradient({
 }
 
 /**
- * The custom property an adapter sets on the scaled page viewport to one
- * device pixel in page units: `1px / (devicePixelRatio × zoom)`. The page is
- * shrunk with `transform: scale(zoom)`, so at fit-width on a phone (zoom
- * about 0.45) a band of `1 / devicePixelRatio` page pixels is under half a
- * device pixel and vanishes; the property keeps it at one at any zoom.
+ * The custom property an adapter sets on the scaled page viewport to the
+ * thinnest band that still covers one screen pixel under the zoom (see
+ * `tableDevicePixelStyle`). The page is shrunk with `transform: scale(zoom)`,
+ * so at fit-width on a phone (zoom about 0.45) a band of
+ * `1 / devicePixelRatio` page pixels is under half a device pixel and
+ * vanishes; the property keeps it on screen at any zoom.
  */
 export const TABLE_DEVICE_PIXEL_PROPERTY = "--folio-device-px";
 
 /**
  * The style an adapter puts on the element it scales by `zoom`, so the table
- * rules inside stay one device pixel wide on screen.
+ * rules inside stay at least one device pixel wide on screen.
+ *
+ * WebKit snaps a box and each background tile to whole device pixels of the
+ * unscaled page (`1 / devicePixelRatio` CSS pixels) before the zoom's scale.
+ * A band of exactly `1px / (devicePixelRatio × zoom)` lost a fraction of a
+ * unit there at most offsets, came out under one screen pixel, and vanished
+ * where both its edges rounded to the same screen pixel (a row's bottom rule,
+ * the last row's too, at fit-width on a phone). A whole number of units keeps
+ * its size through that snapping, so the band is the fewest whole units that
+ * cover one screen pixel: `ceil(1 / zoom) / devicePixelRatio` CSS pixels.
  */
 export const tableDevicePixelStyle = (
   zoom: number,
   devicePixelRatio: number,
 ): Record<typeof TABLE_DEVICE_PIXEL_PROPERTY, string> => {
-  const scale = zoom * devicePixelRatio;
-  return { [TABLE_DEVICE_PIXEL_PROPERTY]: `${scale > 0 ? 1 / scale : 1}px` };
+  const ratio =
+    Number.isFinite(devicePixelRatio) && devicePixelRatio > 0
+      ? devicePixelRatio
+      : 1;
+  // The epsilon keeps a zoom such as 1/3 at 3 units (1 / (1/3) is a hair over 3).
+  const units =
+    Number.isFinite(zoom) && zoom > 0
+      ? Math.max(1, Math.ceil(1 / zoom - 1e-9))
+      : 1;
+  return { [TABLE_DEVICE_PIXEL_PROPERTY]: `${units / ratio}px` };
 };
 
 /**
